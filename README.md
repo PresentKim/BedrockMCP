@@ -67,6 +67,10 @@ node tools\relay.mjs
 
 Point the client at `http://127.0.0.1:18081/mcp` instead of port 18080. After injecting the payload, the relay also injects the last `spyglass-*.dll` (by name) in the repository's `spyglass\` folder (git-ignored) when there is one (set `BEDROCK_SPYGLASS_DLL` to use another file). Copy the DLL from a spyglass release that matches the game there, for example `spyglass-0.4.0-1.26.60.dll` for 1.26.60 to 1.26.65. The game failed to load the DLL from a folder under `%LOCALAPPDATA%`, so keep it outside AppData. The relay looks for the injector in `build\relwithdebinfo\`; set `BEDROCK_MCP_INJECTOR` to use another one. It does not forward `auth_token`. Logs and the cached tool list are in `%LOCALAPPDATA%\BedrockMCP\`.
 
+### Agent skill
+
+`skills/bedrock-mcp/SKILL.md` tells an AI agent how to use these tools: which tools read and click legacy JSON UI and Ore UI screens, how to move between menus, worlds and servers, key names, and how to recover. For Claude Code, copy the `skills/bedrock-mcp` folder to `%USERPROFILE%\.claude\skills\` (all projects) or to a project's `.claude\skills\`.
+
 ## Notes
 
 * Both mouse and keyboard input work without window focus. However, single-player pauses when the window loses focus, so in-world play requires the window to be focused.
