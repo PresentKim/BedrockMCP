@@ -25,6 +25,7 @@
 #include "input.hpp"
 #include "chat.hpp"
 #include "options.hpp"
+#include "oreui.hpp"
 #include "packets.hpp"
 #include "spyglass.hpp"
 #include "ui.hpp"
@@ -153,6 +154,16 @@ bool read_server_args(const Json& args, std::string& host, int& port, std::strin
     return error.empty();
 }
 
+std::string unknown_key(const std::string& requested)
+{
+    return "unknown key '" + requested +
+           "'. Use a letter, digit or one punctuation character, f1-f24, a name (space, enter, escape, tab, "
+           "backspace, shift, ctrl, alt, up, down, arrowup, arrowdown, arrowleft, arrowright, insert, delete, "
+           "home, end, pageup, pagedown, numpad0-9, minus, equals, comma, period, slash, semicolon, quote, "
+           "backquote, lbracket, rbracket, backslash), vk:<code>, or a configured action (forward, back, left, "
+           "right, jump, sneak, sprint, chat, command, inventory, drop, pause)";
+}
+
 Json object_schema(Json properties = Json::object(), Json required = Json::array())
 {
     Json schema{{"type", "object"}, {"properties", std::move(properties)}};
@@ -274,6 +285,8 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
         Json(),
         [](const Json& args) -> Json {
             std::string name = config::key_for(args.value("key", std::string()));
+            if (!input::valid_key(name))
+                return error_result(unknown_key(args.value("key", std::string())));
             input::KeyAction act = key_action(args);
             input::Method m = method_of(args);
             return enqueue_input([=] { input::send_key(name, act, m); });
@@ -286,6 +299,8 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
         Json(),
         [](const Json& args) -> Json {
             std::string name = config::key_for(args.value("key", std::string()));
+            if (!input::valid_key(name))
+                return error_result(unknown_key(args.value("key", std::string())));
             input::Method m = method_of(args);
             int ms = args.value("duration", 0);
             if (ms < 1)
@@ -395,6 +410,10 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
         Json(),
         [](const Json& args) -> Json {
             Json actions = args.value("actions", Json::array());
+            for (const auto& a : actions)
+                if (a.value("tool", std::string()) == "key" &&
+                    !input::valid_key(config::key_for(a.value("key", std::string()))))
+                    return error_result(unknown_key(a.value("key", std::string())) + "; nothing in the batch ran");
             return enqueue_input([actions] {
                 for (const auto& a : actions)
                     run_action(a.value("tool", std::string()), a);
@@ -421,8 +440,10 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
             return open_minecraft_uri(args.value("uri", std::string()));
         }});
 
+    auto server_method = Json{{"type", "string"}, {"enum", Json::array({"oreui", "deeplink"})}};
+
     tm.register_tool(Tool{
-        "add_server", object_schema({{"name", str}, {"host", str}, {"port", num}},
+        "add_server", object_schema({{"name", str}, {"host", str}, {"port", num}, {"method", server_method}},
                                     Json::array({"name", "host"})),
         Json(),
         [](const Json& args) -> Json {
@@ -433,8 +454,42 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
             std::string name = args.value("name", std::string());
             if (name.empty())
                 return error_result("name is required");
-            return open_minecraft_uri("minecraft://?addExternalServer=" + url_encode(name) + "|" +
-                                      url_encode(host) + ":" + std::to_string(port));
+            if (args.value("method", std::string("oreui")) == "deeplink")
+                return open_minecraft_uri("minecraft://?addExternalServer=" + url_encode(name) + "|" +
+                                          url_encode(host) + ":" + std::to_string(port));
+            auto r = oreui::add_server(name, host, port);
+            return r.ok ? text_result(r.text) : error_result(r.text);
+        }});
+
+    tm.register_tool(Tool{"server_list", object_schema(), Json(), [](const Json&) -> Json {
+                              auto r = oreui::servers();
+                              return r.ok ? text_result(r.text) : error_result(r.text);
+                          }});
+
+    tm.register_tool(Tool{"join_server", object_schema({{"id", str}}, Json::array({"id"})), Json(),
+                          [](const Json& args) -> Json {
+                              const Json& id = args.value("id", Json(""));
+                              auto r = oreui::join_server(id.is_string() ? id.get<std::string>() : id.dump());
+                              return r.ok ? text_result(r.text) : error_result(r.text);
+                          }});
+
+    tm.register_tool(Tool{"screen_stack", object_schema(), Json(), [](const Json&) -> Json {
+                              auto r = oreui::screen_stack();
+                              return r.ok ? text_result(r.text) : error_result(r.text);
+                          }});
+
+    tm.register_tool(Tool{"main_menu", object_schema(), Json(), [](const Json&) -> Json {
+                              auto r = oreui::main_menu();
+                              return r.ok ? text_result(r.text) : error_result(r.text);
+                          }});
+
+    tm.register_tool(Tool{
+        "open_play_screen",
+        object_schema({{"tab", Json{{"type", "string"}, {"enum", Json::array({"worlds", "servers", "realms", "friends"})}}}},
+                      Json::array({"tab"})),
+        Json(), [](const Json& args) -> Json {
+            auto r = oreui::open_play(args.value("tab", std::string()));
+            return r.ok ? text_result(r.text) : error_result(r.text);
         }});
 
     auto ui_json = [](const ui::Result& r) { return r.ok ? text_result(r.text) : error_result(r.text); };
@@ -685,16 +740,89 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
                               return ui_json(ui::at(args.value("x", 0), args.value("y", 0)));
                           }});
 
+    auto ore_json = [](const oreui::Result& r) { return r.ok ? text_result(r.text) : error_result(r.text); };
+
+    tm.register_tool(Tool{"ore_eval", object_schema({{"script", str}, {"view", str}}, Json::array({"script"})), Json(),
+                          [ore_json](const Json& args) {
+                              return ore_json(oreui::eval(args.value("script", std::string()),
+                                                          args.value("view", std::string())));
+                          }});
+
+    tm.register_tool(Tool{"ore_tree", object_schema({{"filter", str}, {"limit", num}}), Json(),
+                          [ore_json](const Json& args) -> Json {
+                              RECT rc{};
+                              if (HWND hwnd = find_game_window())
+                                  GetClientRect(hwnd, &rc);
+                              return ore_json(oreui::tree(args.value("filter", std::string()), args.value("limit", 150),
+                                                          rc.right, rc.bottom));
+                          }});
+
     tm.register_tool(Tool{
-        "connect_server", object_schema({{"host", str}, {"port", num}}, Json::array({"host"})),
+        "ore_click",
+        object_schema({{"text", str},
+                       {"selector", str},
+                       {"index", num},
+                       {"button", Json{{"type", "string"}, {"enum", Json::array({"left", "right"})}}}}),
+        Json(),
+        [](const Json& args) -> Json {
+            if (!input::feed_ready())
+                return error_result("feed is not ready yet (see state); retry in a few seconds");
+            const std::string text = args.value("text", std::string());
+            const std::string selector = args.value("selector", std::string());
+            if (text.empty() && selector.empty())
+                return error_result("text or selector is required");
+            RECT rc{};
+            if (HWND hwnd = find_game_window())
+                GetClientRect(hwnd, &rc);
+            oreui::Element target = oreui::find(text, selector, args.value("index", 0), rc.right, rc.bottom);
+            if (!target.ok)
+                return error_result(target.text);
+            input::MouseButton button = args.value("button", std::string("left")) == "right" ? input::MouseButton::Right
+                                                                                               : input::MouseButton::Left;
+            const int x = target.x, y = target.y;
+            enqueue_input([=] {
+                input::move_to(x, y, input::Method::Feed);
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                input::mouse_button(button, input::KeyAction::Down, input::Method::Feed);
+                std::this_thread::sleep_for(std::chrono::milliseconds(80));
+                input::mouse_button(button, input::KeyAction::Up, input::Method::Feed);
+            });
+            if (!target.field)
+                return text_result("clicked " + target.text);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            oreui::Element focused = oreui::find(text, selector, args.value("index", 0), rc.right, rc.bottom, true);
+            return text_result("clicked " + target.text +
+                               (focused.ok ? "; the text field has focus, so 'type' writes into it"
+                                           : "; could not focus the text field: " + focused.text));
+        }});
+
+    tm.register_tool(Tool{"ore_navigate", object_schema({{"route", str}, {"replace", boolean}}, Json::array({"route"})),
+                          Json(), [ore_json](const Json& args) {
+                              return ore_json(oreui::navigate(args.value("route", std::string()),
+                                                              args.value("replace", false)));
+                          }});
+
+    tm.register_tool(Tool{"ore_command",
+                          object_schema({{"group", str}, {"name", str}, {"args", Json{{"type", "array"}}}}), Json(),
+                          [ore_json](const Json& args) {
+                              return ore_json(oreui::command(args.value("group", std::string()),
+                                                             args.value("name", std::string()),
+                                                             args.value("args", Json::array()).dump()));
+                          }});
+
+    tm.register_tool(Tool{
+        "connect_server", object_schema({{"host", str}, {"port", num}, {"method", server_method}}, Json::array({"host"})),
         Json(),
         [](const Json& args) -> Json {
             std::string host, error;
             int port = 0;
             if (!read_server_args(args, host, port, error))
                 return error_result(error);
-            return open_minecraft_uri("minecraft://connect/?serverUrl=" + url_encode(host) +
-                                      "&serverPort=" + std::to_string(port));
+            if (args.value("method", std::string("oreui")) == "deeplink")
+                return open_minecraft_uri("minecraft://connect/?serverUrl=" + url_encode(host) +
+                                          "&serverPort=" + std::to_string(port));
+            auto r = oreui::connect_server(host, port);
+            return r.ok ? text_result(r.text) : error_result(r.text);
         }});
 }
 
@@ -790,7 +918,42 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                         "(%APPDATA%\\Minecraft Bedrock\\logs\\ContentLog*.txt), optionally only lines "
                         "containing 'filter' (e.g. '[UI]', 'error')."},
         {"ui_screen", "Name of the active legacy JSON UI screen with its control, binding and factory "
-                      "counts (Conduit diagnostics). Fails on Ore UI screens."},
+                      "counts (Conduit diagnostics). Fails on Ore UI screens; use ore_tree there."},
+        {"ore_tree", "Visible elements of every open Ore UI view (index.html in menus, gameplay.html in a "
+                     "world; the Play screen, server forms, settings and other HTML screens): tag, classes, text "
+                     "or label, and rect in client pixels (x,y wxh, the same units as move/click), 'covered' when "
+                     "another element is on top. 'filter' keeps elements whose text or classes contain it; 'limit' "
+                     "lines per view (default 150). Legacy JSON UI screens (start_screen, hud_screen, pause "
+                     "screen) are not here: use ui_tree for those."},
+        {"ore_click", "Click a visible Ore UI element by 'text' (its own text, aria-label, placeholder or input "
+                      "value; exact match first, then contains) or CSS 'selector', 'index' among matches (default "
+                      "0). Clicks its center with feed, so it needs feed_ready. A mouse click does not focus Ore UI "
+                      "text fields, so when the element is or holds an input the tool also focuses it; then 'type' "
+                      "writes into it."},
+        {"ore_eval", "Run JavaScript in every open Ore UI view whose URL contains 'view' (e.g. 'index.html', "
+                     "'gameplay.html'; omit for all) and return each view's result as JSON. The script's completion "
+                     "value is the result, so end it with an expression. 'engine' (Coherent) and "
+                     "window.__commands__ (native command groups) are available. Runs synchronously on the game's "
+                     "UI thread; promises are not awaited."},
+        {"ore_navigate", "Push (or with 'replace', replace) an Ore UI route through the same router event the "
+                         "UI uses, e.g. /play/all, /play/servers, /play/servers/add, /play/realms, "
+                         "/oreui-settings. Prefer open_play_screen and main_menu for those flows."},
+        {"ore_command", "Call a native Ore UI command: window.__commands__[group][name].callable(...args). Omit "
+                        "'group' to list every group with its commands."},
+        {"screen_stack", "Whether a world is loaded, the active legacy JSON UI screen, and the game's screen "
+                         "stack from the Ore UI router (legacy screens appear as /__bedrock__/<name>). The router "
+                         "answers only while an Ore UI route is showing."},
+        {"main_menu", "Go back to the main menu without restarting: in a world it leaves the world (saving a "
+                      "local world, like Save & Quit) and waits until it has unloaded, then shows the main menu; out "
+                      "of a world it closes whatever screens are open. Returns when start_screen shows."},
+        {"open_play_screen", "Open a tab of the Play screen directly: 'worlds' (your worlds), 'servers' (saved and "
+                             "featured servers), 'realms' or 'friends'. Works from any menu, not from inside a world "
+                             "(call main_menu first)."},
+        {"server_list", "Saved external servers (the Servers tab list) with id, name, message of the day and player "
+                        "count. Use an id with join_server."},
+        {"join_server", "Join a saved external server by its id from server_list, through the same function the "
+                        "Servers tab's Join button calls. Not from inside a world (call main_menu first). "
+                        "Asynchronous: wait, then check with screenshot or screen_stack."},
         {"ui_tree", "Control tree of the active legacy JSON UI screen: name [type], rect in client "
                     "pixels (x,y wxh, the same units as move/click), effective layer. 'filter' keeps "
                     "controls whose name contains it and prints their full path; 'max_depth' (default "
@@ -805,11 +968,14 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                        "result's text line gives the exact formula to map image coordinates to "
                        "move/click client coordinates."},
         {"key", "Press a key by name or configured action (e.g. 'forward','chat','w'; press/down/up). "
-                "Keyboard uses PostMessage and works WITHOUT focus, in menus and in-world (movement)."},
+                "Keyboard uses PostMessage and works WITHOUT focus, in menus and in-world (movement). "
+                "'left'/'right' are the strafe actions (a/d); use 'arrowleft'/'arrowright' for arrow keys. "
+                "An unknown key name is an error, not a silent no-op. In menus, Escape and Backspace go back."},
         {"hold_key", "Hold a key down for 'duration' milliseconds (1-10000), then release it. 'key' is "
                      "a name or configured action (e.g. 'forward','sprint'). Runs as one queued task. "
                      "To hold several keys at once, use 'batch' instead."},
-        {"type", "Type a Unicode string. Keyboard, works without focus."},
+        {"type", "Type a Unicode string into the focused text field. Keyboard, works without window focus. "
+                 "An Ore UI text field must be focused first: click it with ore_click, which focuses it."},
         {"chat", "Open chat, type a message and send it (keyboard, no focus needed)."},
         {"click", "Mouse button (left/right/middle; click/down/up). IMPORTANT: the game reads mouse "
                   "buttons via GameInput and IGNORES 'send'/'post' clicks - use method 'feed' for "
@@ -827,14 +993,17 @@ std::unordered_map<std::string, std::string> tool_descriptions()
         {"wait", "Sleep for a number of milliseconds (max 10000)."},
         {"focus", "Bring the Minecraft window to the foreground. Only needed for 'send' input; "
                   "'feed' mouse and 'post' keyboard do not need focus."},
-        {"open_uri", "Open a raw minecraft: deep link. For servers prefer add_server/connect_server."},
-        {"add_server", "Add an external server to the Servers tab via the addExternalServer deep link "
-                       "(minecraft://?addExternalServer=name|host:port). 'port' defaults to 19132. "
-                       "Check the result with screenshot."},
-        {"connect_server", "Join a server directly via the connect deep link "
-                           "(minecraft://connect/?serverUrl=host&serverPort=port), skipping the "
-                           "menus. 'port' defaults to 19132. Leaves the current world. The join is "
-                           "asynchronous: wait, then check with screenshot."},
+        {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
+                     "running game; prefer main_menu, open_play_screen, add_server and connect_server."},
+        {"add_server", "Add an external server to the Servers tab list. 'port' defaults to 19132. The default "
+                       "method 'oreui' calls the game's own add function in process and returns the refusal "
+                       "reason (empty name, invalid address or port, already saved) or the new list; 'deeplink' "
+                       "opens minecraft://?addExternalServer=name|host:port instead."},
+        {"connect_server", "Join a server by address, skipping the menus. 'port' defaults to 19132. The default "
+                           "method 'oreui' joins through the Servers tab's join function in process: it reuses a "
+                           "saved entry named host:port, or adds one, joins and removes it again. Not from inside a "
+                           "world (call main_menu first). 'deeplink' opens minecraft://connect/?serverUrl=host&"
+                           "serverPort=port instead. The join is asynchronous: wait, then check with screenshot."},
         {"batch", "Run several input actions as one queued task, back to back with no HTTP round-trip "
                   "between them, for precise timing (double-tap to fly, holding two keys at once). "
                   "'actions' is an array of objects, each a 'tool' name plus that tool's args: "
@@ -854,6 +1023,7 @@ DWORD WINAPI start_server(LPVOID)
     spyglass_control::init(config::spyglass_start_hidden());
     options::init();
     chat::init();
+    oreui::init();
     std::string mode = config::input_mode();
     input::set_default_method(mode == "postmessage" ? input::Method::Post
                               : mode == "feed"       ? input::Method::Feed

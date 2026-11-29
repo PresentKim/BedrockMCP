@@ -31,6 +31,9 @@ Result reload(bool diff);
 
 Result screen();
 
+// Name of the active legacy JSON UI screen, or a note that none was sampled.
+std::string current_screen();
+
 // Waits until the active screen name contains `name` (if given) and does not
 // contain `leave` (if given).
 Result wait_for_screen(const std::string& name, const std::string& leave, int timeout_ms);

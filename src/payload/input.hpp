@@ -22,6 +22,9 @@ Method default_method();
 // signature (retried in the background).
 void init_feed(const char* signature);
 
+// True when `name` is a key name send_key understands.
+bool valid_key(const std::string& name);
+
 // Each input call takes the method to use for that call.
 bool send_key(const std::string& name, KeyAction action, Method method);
 void type_text(const std::string& utf8, Method method);

@@ -42,6 +42,9 @@ std::optional<Key> resolve_key(std::string name)
             return Key{static_cast<WORD>('A' + (c - 'a')), false};
         if (c >= '0' && c <= '9')
             return Key{static_cast<WORD>(c), false};
+        const SHORT scan = VkKeyScanW(static_cast<wchar_t>(static_cast<unsigned char>(c)));
+        if (scan != -1 && (scan & 0xff) != 0xff)
+            return Key{static_cast<WORD>(scan & 0xff), false};
     }
 
     if (name.size() >= 2 && name[0] == 'f')
@@ -69,6 +72,15 @@ std::optional<Key> resolve_key(std::string name)
         {"ralt", {VK_RMENU, true}},       {"capslock", {VK_CAPITAL, false}},
         {"up", {VK_UP, true}},            {"down", {VK_DOWN, true}},
         {"left", {VK_LEFT, true}},        {"right", {VK_RIGHT, true}},
+        {"arrowup", {VK_UP, true}},       {"arrowdown", {VK_DOWN, true}},
+        {"arrowleft", {VK_LEFT, true}},   {"arrowright", {VK_RIGHT, true}},
+        {"pgup", {VK_PRIOR, true}},       {"pgdn", {VK_NEXT, true}},
+        {"minus", {VK_OEM_MINUS, false}}, {"equals", {VK_OEM_PLUS, false}},
+        {"comma", {VK_OEM_COMMA, false}}, {"period", {VK_OEM_PERIOD, false}},
+        {"slash", {VK_OEM_2, false}},     {"backquote", {VK_OEM_3, false}},
+        {"semicolon", {VK_OEM_1, false}}, {"quote", {VK_OEM_7, false}},
+        {"lbracket", {VK_OEM_4, false}},  {"rbracket", {VK_OEM_6, false}},
+        {"backslash", {VK_OEM_5, false}},
         {"insert", {VK_INSERT, true}},    {"delete", {VK_DELETE, true}},
         {"del", {VK_DELETE, true}},       {"home", {VK_HOME, true}},
         {"end", {VK_END, true}},          {"pageup", {VK_PRIOR, true}},
@@ -343,6 +355,11 @@ Method default_method()
 void init_feed(const char* signature)
 {
     feed::init(signature);
+}
+
+bool valid_key(const std::string& name)
+{
+    return resolve_key(name).has_value();
 }
 
 bool send_key(const std::string& name, KeyAction action, Method method)

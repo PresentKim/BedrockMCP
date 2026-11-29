@@ -53,6 +53,7 @@ add_library(bedrock_mcp SHARED
     src/payload/spyglass.cpp
     src/payload/options.cpp
     src/payload/chat.cpp
+    src/payload/oreui.cpp
 )
 target_link_libraries(bedrock_mcp PRIVATE
     conduit

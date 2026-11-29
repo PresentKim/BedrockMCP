@@ -875,6 +875,11 @@ Result content_log(int lines, const std::string& filter)
     return {true, out};
 }
 
+std::string current_screen()
+{
+    return screen_name();
+}
+
 Result screen()
 {
     const auto d = cx::nativeScreenMetrics().diagnostics(std::chrono::steady_clock::now());

@@ -13,6 +13,26 @@ Keep a copy of each build's executable outside `%LOCALAPPDATA%` (for example `C:
 | Packet decoding | `tools/packetlog/go.mod` (gophertunnel), `capture.go` | Protocol version, spyglass capture format |
 | Live options (`options_get` live, `options_set`) | `src/payload/options.cpp` `k126651` | `OptionRegistry::get` RVA, registry and Option layouts |
 | Direct chat (`send_chat`) | `src/payload/chat.cpp` | Screen model tick, chat send and command RVAs, model offsets |
+| Ore UI tools (`ore_*`, `main_menu`, `open_play_screen`, server tools) | `src/payload/oreui.cpp` `kCohtml` | `cohtml.WindowsDesktop.dll` view vtable and the view-to-context offsets; route, facet and command names in `data/gui/dist/hbui` |
+
+## Ore UI views
+
+The game's `v8.dll` exports the V8 embedder API (and most internals), and `cohtml.WindowsDesktop.dll` runs each view's JS on the game's UI thread, entering the isolate with `Isolate::Scope` and no `Locker`. The payload therefore runs scripts from the Conduit frame hook (`ui::on_ui_thread`): `Isolate::Enter`, `Context::Enter`, `HandleScope`, `TryCatch`, `Script::Compile`, `Script::Run`, resolved by their mangled names.
+
+An idle view runs no JS and the game makes no calls into it (no `View::Advance`, no events), so no hook sees its context. The payload finds the views instead:
+
+1. `View::Advance` is the cohtml function the game calls through `[view+0x20]->vtable[0x30]` in its per-view UI update (1.26.65.1 `0x52ce141`, found from a stack recorded on `v8::Context::Enter` after a click). In cohtml it is `0x4cf40`, referenced once in `.rdata`, at `0x6040a8`, so the ViewImpl vtable is `0x604078`.
+2. With a view pointer and a context captured from a `Context::Enter` call, a pointer scan from the view found the context's global handle slot at `*(*(view + 0x108) + 0x10)`.
+3. At run time the payload scans committed private read-write memory for the vtable address. A destroyed view no longer carries it (the destructor chain rewrites the vtable pointer), and every script run re-checks it on the UI thread, where views are created and destroyed.
+
+`check_cohtml` accepts only the cohtml build whose `TimeDateStamp`, `SizeOfImage`, vtable slot and `Advance` prologue match. For a new cohtml, repeat steps 1 and 2: record stacks on `Context::Enter` after a click to find the game's `Advance` call, then scan from a view for the slot that holds the captured context.
+
+Names the tools rely on, all from the Ore UI bundle (`index-*.js`, `routes.json`):
+
+- Router: `engine.trigger("core:router:push" | "core:router:replace" | "core:router:go", ...)`, and `core:router:requestState` answered by `core:router:changed` (only while an Ore UI route is showing). Play tabs are `/play/all`, `/play/servers`, `/play/realms`, `/play/friends`.
+- Commands: `window.__commands__[group][name].callable()`; `vanillaGameplayLeaveGameCommandGroup.leaveGame` and `vanillaPreStartCommandGroup.goToMainMenu`. Calling `goToMainMenu` while a world is loaded only covers it with the start screen, so `main_menu` leaves first.
+- Facets: `engine.trigger("facet:request", name, id, {})` answers with `facet:updated:<id>`. Requesting under the facet's own name fails with `facet-is-already-active` while the UI holds it, so the payload uses a private id and discards it after use. `vanilla.externalServerWorldList` (`addExternalServerWorld(name, address, port)` returns null or an error code 0-6, `removeExternalServerWorld(id)`), `vanilla.networkWorldJoiner` (`joinExternalServer(id)`). `vanilla.inGame.isInGame` stays false inside a world, so a loaded world is detected by its `gameplay.html` view.
+- A mouse click does not focus an Ore UI `<input>`; `ore_click` calls `focus()` on it, after which posted `WM_CHAR` input lands.
 
 ## Live options
 
