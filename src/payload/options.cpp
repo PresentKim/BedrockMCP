@@ -27,7 +27,7 @@
 namespace options {
 namespace {
 
-// OptionRegistry layout in Minecraft.Windows.exe 1.26.65.1; docs/porting.md records how it was found.
+// OptionRegistry layout per Minecraft.Windows.exe build; docs/porting.md records how it was found.
 struct Layout {
     std::uintptr_t get_rva;
     std::array<std::uint8_t, 16> get_prologue;
@@ -57,6 +57,20 @@ constexpr Layout k126651{0x5af9150,
                          0x1d4,
                          0x238,
                          0x268};
+
+constexpr Layout k1267026{0x2efdf00,
+                          {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd6, 0x44, 0x89, 0xc2, 0xe8, 0xe0, 0xfc, 0xff, 0xff},
+                          0x20,
+                          0x345,
+                          0x1a70,
+                          0xa8,
+                          0x120,
+                          0x8,
+                          0x20,
+                          0x188,
+                          0x1d4,
+                          0x238,
+                          0x268};
 
 enum OptionType { Bool = 0, InputModeBool = 1, Float = 2, InputModeFloat = 3, String = 4, Int = 5, Enum = 6,
                   StringList = 8 };
@@ -235,26 +249,27 @@ bool value_in_range(void* option, int type, const std::string& value, std::strin
 
 void install_loop()
 {
+    const Layout* layout = nullptr;
     try
     {
-        if (conduit::minecraft::requireRunningCompatibility().build != "1.26.65.1")
-        {
-            g_status = "unsupported game build; live options exist only for 1.26.65.1";
-            return;
-        }
+        const auto build = conduit::minecraft::requireRunningCompatibility().build;
+        layout = build == "1.26.65.1" ? &k126651 : build == "1.26.70.26" ? &k1267026 : nullptr;
     }
     catch (const std::exception&)
     {
-        g_status = "unsupported game build; live options exist only for 1.26.65.1";
+    }
+    if (!layout)
+    {
+        g_status = "unsupported game build; live options exist only for 1.26.65.1 and 1.26.70.26";
         return;
     }
     const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     for (int attempt = 0; attempt < 600; ++attempt)
     {
-        if (conduit::minecraft::matchesMainExecutableCode(k126651.get_rva, k126651.get_prologue))
+        if (conduit::minecraft::matchesMainExecutableCode(layout->get_rva, layout->get_prologue))
         {
             MH_STATUS init = MH_Initialize();
-            void* target = reinterpret_cast<void*>(base + k126651.get_rva);
+            void* target = reinterpret_cast<void*>(base + layout->get_rva);
             if ((init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) ||
                 MH_CreateHook(target, reinterpret_cast<void*>(&on_get), reinterpret_cast<void**>(&g_get)) != MH_OK ||
                 MH_EnableHook(target) != MH_OK)
@@ -262,7 +277,7 @@ void install_loop()
                 g_status = "failed to hook OptionRegistry::get";
                 return;
             }
-            g_layout = &k126651;
+            g_layout = layout;
             g_status = "installed";
             return;
         }

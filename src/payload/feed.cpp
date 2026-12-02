@@ -18,8 +18,9 @@
 namespace feed {
 namespace {
 
-// void MouseDevice::feed(this, buttonId, buttonData, x, y, dx, dy, forceMotionless)
-using FeedFn = void (*)(void*, int, int, int, int, int, int, int);
+// void MouseDevice::feed(this, buttonId, buttonData, x, y, dx, dy, forceMotionless) up to 1.26.65;
+// 1.26.70 adds an int before forceMotionless. Passing 0 for both reproduces the same event on either.
+using FeedFn = void (*)(void*, int, int, int, int, int, int, int, int);
 
 FeedFn g_original = nullptr;
 std::atomic<bool> g_hooked{false};
@@ -28,10 +29,10 @@ std::atomic<int> g_x{0};
 std::atomic<int> g_y{0};
 std::string g_signature;
 
-void detour(void* self, int a, int b, int c, int d, int e, int f, int g)
+void detour(void* self, int a, int b, int c, int d, int e, int f, int g, int h)
 {
     g_self.store(self);
-    g_original(self, a, b, c, d, e, f, g);
+    g_original(self, a, b, c, d, e, f, g, h);
 }
 
 // The game passes a static MouseDevice to feed: callers load it with
@@ -163,7 +164,7 @@ void move(int x, int y)
         return;
     g_x.store(x);
     g_y.store(y);
-    g_original(self, 0, 0, x, y, 0, 0, 0);
+    g_original(self, 0, 0, x, y, 0, 0, 0, 0);
 }
 
 void look(int dx, int dy)
@@ -171,7 +172,7 @@ void look(int dx, int dy)
     void* self = resolve_self();
     if (!g_original || !self)
         return;
-    g_original(self, 0, 0, g_x.load(), g_y.load(), dx, dy, 0);
+    g_original(self, 0, 0, g_x.load(), g_y.load(), dx, dy, 0, 0);
 }
 
 void button(int id, bool down)
@@ -179,7 +180,7 @@ void button(int id, bool down)
     void* self = resolve_self();
     if (!g_original || !self)
         return;
-    g_original(self, id, down ? 1 : 0, g_x.load(), g_y.load(), 0, 0, 0);
+    g_original(self, id, down ? 1 : 0, g_x.load(), g_y.load(), 0, 0, 0, 0);
 }
 
 } // namespace feed
