@@ -236,9 +236,16 @@ bool installHoverTypeHooks() {
     const auto start = state.base + profile->logo.spriteDrawRva;
     std::string code(searchSize, '\0');
     if (!readAt(start, 0, code.data(), code.size())) return false;
-    const auto factory = findHoverNativeFunction(code, start,
+    auto factory = findHoverNativeFunction(code, start,
         "\x55\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x53\x48\x81\xec\x48\x0a\x00\x00"
         "\x48\x8d\xac\x24\x80\x00\x00\x00\x66\x0f\x7f\xb5\xb0\x09\x00\x00"sv);
+    std::size_t factoryTypeCall = 0x723;
+    if (!factory) {
+        factory = findHoverNativeFunction(code, start,
+            "\x55\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x53\x48\x81\xec\x38\x0a\x00\x00"
+            "\x48\x8d\xac\x24\x80\x00\x00\x00\x66\x0f\x7f\xb5\xa0\x09\x00\x00"sv);
+        factoryTypeCall = 0x6cf;
+    }
     const auto destructor = findHoverNativeFunction(code, start,
         "\x41\x57\x41\x56\x56\x57\x53\x48\x83\xec\x30\x48\x89\xce"
         "\x48\x8b\x89\x40\x01\x00\x00\x48\x85\xc9\x74\x13\xf0\xff\x49\x0c"sv);
@@ -249,7 +256,6 @@ bool installHoverTypeHooks() {
         return address > state.base && minecraft::matchesMainExecutableCode(address - state.base,
             {reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size()});
     };
-    constexpr std::size_t factoryTypeCall = 0x723;
     const auto call = factory + factoryTypeCall;
     if (!matches(call, "\xe8"sv) || !matches(call + 5, "\x90\x83\xf8\x17\x0f\x87"sv)) return false;
     const auto getter = relativeTarget(call + 5);
