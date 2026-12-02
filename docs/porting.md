@@ -4,16 +4,32 @@ Most of BedrockMCP works on any build, but a few parts depend on addresses or la
 
 Keep a copy of each build's executable outside `%LOCALAPPDATA%` (for example `C:\Users\<you>\re-inputs\mcbe-win-<version>\`), because the game's own folder is protected and REA refuses ReFS drives. Read the file version from the PE version resource; the profiles below select on it.
 
+Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1 and Minecraft Preview 1.26.70.26.
+
 | Part | Where it lives | What changes per build |
 | --- | --- | --- |
-| Mouse injection | `config.json` `feed_signature`, `src/payload/feed.cpp` | The byte pattern of `MouseDevice::feed` |
-| JSON UI tools and F3/F5 overlay | `third_party/conduit/src/minecraft/versions/bedrock_*.hpp`, `compatibility.cpp` | RVAs of the reload, frame, screen and renderer functions, tables and masks |
-| spyglass packet capture | `spyglass/spyglass-<ver>-<client>.dll` | Which spyglass DLL supports the build |
+| Mouse injection | `config.json` `feed_signature` (`preview_feed_signature` in Preview), `src/payload/feed.cpp` | The byte pattern and arguments of `MouseDevice::feed` |
+| JSON UI tools and F3/F5 overlay | `third_party/conduit/src/minecraft/versions/bedrock_*.hpp`, `compatibility.cpp`; hover factory signature in `experimental/legacy_reload.cpp` | RVAs of the reload, frame, screen and renderer functions, tables and masks; struct offsets |
+| spyglass packet capture | `spyglass/spyglass-<ver>-<client>.dll`; `tools/relay.mjs` `EDITIONS` | Which spyglass DLL supports the build |
 | spyglass overlay hide | `src/payload/spyglass.cpp` `kBuilds` | Offsets inside one spyglass DLL build |
 | Packet decoding | `tools/packetlog/go.mod` (gophertunnel), `capture.go` | Protocol version, spyglass capture format |
-| Live options (`options_get` live, `options_set`) | `src/payload/options.cpp` `k126651` | `OptionRegistry::get` RVA, registry and Option layouts |
-| Direct chat (`send_chat`) | `src/payload/chat.cpp` | Screen model tick, chat send and command RVAs, model offsets |
+| Live options (`options_get` live, `options_set`) | `src/payload/options.cpp` `k126651`, `k1267026` | `OptionRegistry::get` RVA, registry and Option layouts |
+| Direct chat (`send_chat`) | `src/payload/chat.cpp` `kBuilds` | Tick hook, chat send and command RVAs, model offsets |
 | Ore UI tools (`ore_*`, `main_menu`, `open_play_screen`, server tools) | `src/payload/oreui.cpp` `kCohtml` | `cohtml.WindowsDesktop.dll` view vtable and the view-to-context offsets; route, facet and command names in `data/gui/dist/hbui` |
+
+## Carrying addresses with port_rvas.py
+
+`tools/port_rvas.py OLD.exe NEW.exe name=0xRVA ...` carries each address from one build to the next:
+
+- A function start is matched by its bytes with RIP-relative displacements and relative call and branch operands masked, first over the whole function, then over shorter prefixes, then again with every 32-bit displacement and every branch operand masked ("loose"). The output lists struct displacements that differ between the two matches, which is how moved struct fields show up.
+- An address inside a function (a return address) is carried at the same offset once its function matches.
+- Data is carried through the code that references it: each referencing function in the old build is matched and the same instruction in the new build is decoded. A vtable that no matched function references is carried through its slots: the slot functions are matched and the new `.rdata` is searched for their pointers.
+
+From 1.26.65.1 to Preview 1.26.70.26 it carried only part of the addresses directly. Preview is built with assertions on (calls to an assert reporter, assert strings with full C++ names), outlines loops into new functions and moved struct fields, so many functions no longer match even with the loose mask. The assert strings help instead: a string such as `ClientInstance::getClientSceneStack()` has one code reference, in the function it names. Treat every carried value as a candidate and confirm it by a second path (a vtable slot the game calls, a constructor that installs a table, a getter body that reads the field).
+
+## Editions
+
+The relay drives release and Preview at once. Both run `Minecraft.Windows.exe`, so the injector tells them apart by package family (`Microsoft.MinecraftUWP_*` and `Microsoft.MinecraftWindowsBeta_*`, `--edition release|preview`, `--find` prints the pid). Every relay tool takes an optional `edition` (default `release`, or `BEDROCK_EDITION`); the relay strips it and forwards to the payload of that edition. The payload detects Preview from its own package family and then listens on `preview_port` (18082 instead of 18080), reads `%APPDATA%\Minecraft Bedrock Preview` and opens `minecraft-preview:` deep links.
 
 ## Ore UI views
 
@@ -24,6 +40,8 @@ An idle view runs no JS and the game makes no calls into it (no `View::Advance`,
 1. `View::Advance` is the cohtml function the game calls through `[view+0x20]->vtable[0x30]` in its per-view UI update (1.26.65.1 `0x52ce141`, found from a stack recorded on `v8::Context::Enter` after a click). In cohtml it is `0x4cf40`, referenced once in `.rdata`, at `0x6040a8`, so the ViewImpl vtable is `0x604078`.
 2. With a view pointer and a context captured from a `Context::Enter` call, a pointer scan from the view found the context's global handle slot at `*(*(view + 0x108) + 0x10)`.
 3. At run time the payload scans committed private read-write memory for the vtable address. A destroyed view no longer carries it (the destructor chain rewrites the vtable pointer), and every script run re-checks it on the UI thread, where views are created and destroyed.
+
+Preview 1.26.70.26 ships the same `cohtml.WindowsDesktop.dll` byte for byte, so `kCohtml` covers it unchanged.
 
 `check_cohtml` accepts only the cohtml build whose `TimeDateStamp`, `SizeOfImage`, vtable slot and `Advance` prologue match. For a new cohtml, repeat steps 1 and 2: record stacks on `Context::Enter` after a click to find the game's `Advance` call, then scan from a view for the slot that holds the captured context.
 
@@ -47,6 +65,8 @@ How the 1.26.65.1 layout was found:
 5. Values live in the Option itself: bool `+0x10`; float value `+0x18`, min `+0x10`, max `+0x14`; int and enum value `+0x18`, max `+0x10`, min `+0x14`; string `+0x10`.
 6. To save, call the registry vtable `+0x118` (`elevateSaveRequestMode`, argument 1) and `+0xa8` (`saveIfNeeded`), from the UI thread.
 
+Preview 1.26.70.26 (`k1267026`): `get` matched byte for byte (0x2efdf00). The array moved to `registry+0x20` and holds `0x345` options. `_registerOption` no longer stores into the array inline, so read the count from `isValidOption` (registry base vtable `+0xd0`, `cmp edx, 0x344`). `saveIfNeeded` (Options vtable `+0xa8`) reads the same fields in the same order in both builds, which shifts the path to `+0x1a70`; `elevateSaveRequestMode` is the same leaf function but now sits at `+0x120`. Option and Impl offsets are unchanged.
+
 The string loader neither clamps nor converts units: `gfx_viewdistance` is 46 chunks live and 736 blocks in `options.txt`, and loading `"736"` stored 736 chunks. `options_set` therefore checks numbers against the option's own range before loading. Keybinds are not options; they are `KeyboardRemappingLayout` objects at `registry+0x1ab8`.
 
 ## Direct chat and commands
@@ -58,10 +78,13 @@ The chat screen's Enter button (`button.send`) calls `ChatScreenController::_sen
 
 Both must run on the UI thread with a live screen model. The payload hooks the screen model tick (`0x4d5c2e0`, `rcx` is the `ClientInstanceScreenModel`; `HudScreenController::tick` calls it every tick) and sends one queued message after the original returns. To find these again: start from the `button.send` name hash (`0x9c96df27`) handler, or from `ChatScreenController` code that compares the text with `"/cls"` (the dev-console check at controller `+0xdb3`); the command function then leads to `MinecraftCommands` and the `CommandRequestPacket` constructor (`0x4198950`, packet id `0x4d`).
 
+Preview 1.26.70.26: `_sendChatMessage` (0x17f64a0) matched by prefix, and its two call sites give `sendChatMessage` (0x17768d0) and the command function (0x888d8b0). The screen controllers there no longer call a model tick at all, so the payload hooks the base `ScreenController::tick` (0x409cbc0, old 0x4b47f30, `rcx` is the controller) and takes the model from `controller+0xbf0`, the field the old controllers passed to the model tick and that `_sendChatMessage` still reads (`Build::tick_model`).
+
 ## MouseDevice::feed
 
 `feed` is the seven-argument `MouseDevice::feed(this, buttonId, buttonData, x, y, dx, dy, forceMotionlessPointer)`. Its prologue pushes eight registers, spills the four register arguments and reads the three stack arguments at `rsp+0xb0`, `0xb8`, `0xc0` and `0xc8` (`movzx ... word [rsp+0xc0]` and so on). That run of bytes, starting at the function's first byte, is the signature in `config.json`; regenerate it with `find_feed_signature.py`.
 
+- Preview 1.26.70.26 `feed` (0xfeb640) reads one more stack argument: an int at `rsp+0xc8`, stored in the event at `+0x34` (the old build stored 0 there), with `forceMotionlessPointer` moved to `rsp+0xd0`. The payload always passes 0 for both trailing arguments, which is the same event on either build. Its signature is `preview_feed_signature`.
 - The game decrypts `feed` lazily, so the payload retries the scan every 500 ms instead of failing at startup.
 - The `MouseDevice` instance is static. Every caller loads it with `lea rcx, [rip+disp]` within 0x40 bytes before `call feed`; `find_static_instance` takes the address most callers use. If that vote stops working (an inlined caller, a different register), fall back to the MinHook detour in the same file, which captures `this` from the first real mouse event.
 - spyglass hooks `feed` too and replaces its first bytes with a jump. The payload therefore does not hook `feed` once it has the static instance, and `find_patched_feed` scans for the signature without its first 16 bytes, accepting a match that starts with `E9` or `FF 25`. spyglass documents its own recipe for `feed` in `src/spyglass/signature.h` upstream; reuse it to confirm the function.
@@ -83,6 +106,26 @@ Before hooking, Conduit checks each entry's prologue in committed executable mem
 
 The F3/F5 renderer RVAs (`viewRenderRva`, `flushTextRva`, `drawTextRva`, `fillRva`, `setClipRva`, `textWidthRva`, the context and font vtables) are in the same profile and are found the same way.
 
+### Preview 1.26.70.26
+
+How each part of `bedrock_1_26_70_26.hpp` was found where `port_rvas.py` did not carry it directly. Vtable slot offsets of the owner (`MinecraftGame`), service, context, callable, scene stack and render context tables did not move; the `ClientInstance` table was reordered.
+
+- Owner table: carried through its slots; `+0x60` is the loader and `+0x10` the frame. `ownerService` 0x848 and `ownerContext` 0x230 come from the loader body.
+- callableTable: the `lea rax,[rip+X]` the loader stores into its local callable; completion is `callableTable+0x10`.
+- uiReloadCallback: the code that loads the string `button.reload_ui_definitions` registers it; the `lea rax,[rip+table]` just before the string is a callable table whose `+0x10` is the callback. The callback's call after its guard check is the reload action (0x2429200), which shows the client slots (owner getter `+0x1c8`, cache getter `+0x6c0`), the owner slots (`+0x60`, `+0x68`) and the service slot (`+0x28`).
+- clientTable (`ClientInstance`): scan `.rdata` for a table whose `+0x1c8` and `+0x6c0` slots are both `mov rax,[rcx+disp32]; ret`; confirm that old client slot functions match into it at shifted slots, and that the functions named by the assert strings `ClientInstance::getClientSceneStack()` and its `const` variant (both read `[rcx+0x5f8]`) sit at `+0x660` and `+0x668`. The getter bodies give `clientOwner` 0x1d0 and `clientCache` 0x240; the game's own screen selector calls `+0x668`, so that is `playerStackSlot`.
+- `ownerClientMap` 0x9f8 and `clientMapValue` 0x40: the completion passes `owner+0x9f8` to an outlined map walker that reads `[node+0x40]`; `ownerClientCount` 0xa00 from an owner method doing `cmp qword [rsi+0xa00], 1`.
+- frameCaller: the byte pattern `48 8b 86 ?? ?? 00 00 48 8b 48 48 48 8b 01 48 8b 40 10 ff 15 ?? ?? ?? ?? e8` is unique in both builds; the return address is the trailing `e8`.
+- Scene stack: the string `SceneStack UI destroy group` is used once, in the `SceneStack` constructor, which installs the table and now keeps the scene vector at `+0x20` (`stackScenes`). Slot `+0x160` is the screen-name accessor, `+0x128` the empty check.
+- primaryScreenNameCaller: the only function that references both `hud_screen` and `pause_screen`; it calls client `+0x668`, then stack `+0x160`, and the return address follows that call.
+- `ownerFrontendStack` 0x1d68: `MinecraftGame::getMainSceneStack()` (named by its assert string) reads it, at owner slot `+0x3c8`.
+- legacySceneTable: the string `UIScene - render` is used by the render function at slot `+0x98`. visualTree, factory and binding component tables: carried through their constructors and destructors.
+- Component masks are thread-safe statics read as `mov reg,[rip+mask]; mov rax,[control+0xb0]; test rax,reg`; Preview reads them in outlined getters (factory 0xe75fb0, binding 0x6b49490), found from the callers of the component constructors.
+- Renderer: match `fill` and `drawText` by bytes, find their pointers in `.rdata` and subtract the old slot offsets to get the render context table; read flushText `+0x38`, drawImage `+0x40`, setClip `+0xa8` and textureGetter `+0x100` from it. viewRender is the caller of the context constructor that then calls the function containing the flush (`or r8, 1<<32; call [[ctx]+0x38]`). textWidth is font table slot `+0x30`.
+- Hover types: the control factory frame grew, so `installHoverTypeHooks` also accepts the Preview factory prologue (`... 48 81 ec 38 0a 00 00 ... 66 0f 7f b5 a0 09 00 00`), whose type call sits at `+0x6cf`.
+
+Check in game with `ui_screen` (controls and bindings counted), `ui_tree`, `ui_reload`, and `ui_overlay` for the renderer.
+
 ## spyglass
 
 spyglass ships one DLL per client line and loads only into a client whose version is at least the one it was built for (`verify_client` compares major.minor.patch). It depends on a single pattern, `MinecraftPackets::createPacket`, whose head bounds-checks the packet id and dispatches through a jump table (recipe in upstream `src/spyglass/signature.h`).
@@ -94,6 +137,8 @@ To check whether an existing spyglass DLL works on a new build before a spyglass
 3. Inject it through the relay and look for a `spyglass_*.cap` in `%TEMP%` growing while you play, and for an empty error window in the F12 overlay.
 
 Keep the DLL under its release file name and outside `%LOCALAPPDATA%`: a renamed copy, and a copy under `%LOCALAPPDATA%\BedrockMCP`, both failed to load into the game.
+
+Preview 1.26.70.26 has no working spyglass: `createPacket` (0x3020eb0, max id `0x170`) now opens with a stack cookie, so neither the v0.4.0 pattern nor upstream's 1.26.70.21 preview pattern matches, and `verify_client` of the release DLL rejects a Preview client. Injected anyway, v0.4.0 created an empty capture. The relay therefore injects spyglass only into release (`EDITIONS.preview.spyglass`), and the `packet_*` tools have nothing to read in Preview until a spyglass release supports it.
 
 ### Overlay hide offsets
 
@@ -114,7 +159,7 @@ $util = "C:\Program Files (x86)\LLVM\bin\llvm-pdbutil.exe"
 
 ## Packet decoding
 
-`tools/packetlog` decodes spyglass capture bodies with gophertunnel. When the game's protocol number changes (`bedrock-protocol-docs` releases list it; 1.26.60 to 1.26.65 is 2225), update `github.com/sandertv/gophertunnel` in `go.mod` to a release whose `minecraft/protocol/info.go` has that `CurrentProtocol`, then `go test ./...`. Packets gophertunnel does not know show `gophertunnel_error` or `gophertunnel_unread`; the client's own decode result from spyglass is unaffected.
+`tools/packetlog` decodes spyglass capture bodies with gophertunnel. When the game's protocol number changes (`bedrock-protocol-docs` releases list it; 1.26.60 to 1.26.65 is 2225), update `github.com/sandertv/gophertunnel` in `go.mod` to a release whose `minecraft/protocol/info.go` has that `CurrentProtocol`, then `go test ./...`. Packets gophertunnel does not know show `gophertunnel_error` or `gophertunnel_unread`; the client's own decode result from spyglass is unaffected. Preview 1.26.70.26 speaks protocol 2259 (the constant the `LoginPacket` constructor stores); no gophertunnel release or branch has it yet (`feature/26.70` is at 2250).
 
 `capture.go` reads spyglass capture format version 2 (`SPYGCAP\0`, `.cap` blobs and 32-byte `.index` entries, from upstream `src/spyglass/overlay/store.cpp`). If a spyglass release changes `kVersion` there, the reader refuses the file with a message naming both versions; update the entry layout from `store.h`.
 
