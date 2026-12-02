@@ -1,6 +1,7 @@
 #include <windows.h>
 
 #include <aclapi.h>
+#include <appmodel.h>
 #include <sddl.h>
 #include <tlhelp32.h>
 
@@ -13,6 +14,8 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr wchar_t kGameExe[] = L"Minecraft.Windows.exe";
+constexpr wchar_t kReleaseFamily[] = L"Microsoft.MinecraftUWP_";
+constexpr wchar_t kPreviewFamily[] = L"Microsoft.MinecraftWindowsBeta_";
 
 int fail(const char* what)
 {
@@ -20,7 +23,19 @@ int fail(const char* what)
     return 1;
 }
 
-DWORD find_process(const wchar_t* name)
+std::wstring package_family(DWORD pid)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+        return {};
+    wchar_t family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1] = {};
+    UINT32 length = PACKAGE_FAMILY_NAME_MAX_LENGTH + 1;
+    const bool ok = GetPackageFamilyName(process, &length, family) == ERROR_SUCCESS;
+    CloseHandle(process);
+    return ok ? family : L"";
+}
+
+DWORD find_process(const wchar_t* name, const std::wstring& family_prefix)
 {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE)
@@ -29,7 +44,8 @@ DWORD find_process(const wchar_t* name)
     DWORD pid = 0;
     for (BOOL ok = Process32FirstW(snap, &entry); ok; ok = Process32NextW(snap, &entry))
     {
-        if (_wcsicmp(entry.szExeFile, name) == 0)
+        if (_wcsicmp(entry.szExeFile, name) == 0 &&
+            (family_prefix.empty() || package_family(entry.th32ProcessID).rfind(family_prefix, 0) == 0))
         {
             pid = entry.th32ProcessID;
             break;
@@ -96,16 +112,48 @@ bool grant_app_packages_read(const fs::path& path)
 
 int wmain(int argc, wchar_t** argv)
 {
+    std::wstring family_prefix;
+    bool find_only = false;
+    fs::path dll;
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::wstring arg = argv[i];
+        if (arg == L"--find")
+            find_only = true;
+        else if (arg == L"--edition" && i + 1 < argc)
+        {
+            const std::wstring edition = argv[++i];
+            if (edition == L"release")
+                family_prefix = kReleaseFamily;
+            else if (edition == L"preview")
+                family_prefix = kPreviewFamily;
+            else
+            {
+                std::wcerr << L"Unknown edition: " << edition << L" (release or preview)\n";
+                return 1;
+            }
+        }
+        else
+            dll = fs::absolute(arg);
+    }
+
+    DWORD pid = find_process(kGameExe, family_prefix);
+    if (find_only)
+    {
+        std::wcout << pid << L"\n";
+        return 0;
+    }
+
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    fs::path dll = argc > 1 ? fs::absolute(argv[1]) : fs::path(self).parent_path() / L"bedrock_mcp.dll";
+    if (dll.empty())
+        dll = fs::path(self).parent_path() / L"bedrock_mcp.dll";
     if (!fs::exists(dll))
     {
         std::wcerr << L"DLL not found: " << dll.wstring() << L"\n";
         return 1;
     }
 
-    DWORD pid = find_process(kGameExe);
     if (pid == 0)
     {
         std::wcerr << kGameExe << L" is not running\n";

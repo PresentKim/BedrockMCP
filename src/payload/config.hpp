@@ -13,8 +13,17 @@ void load();
 // Unknown names are returned unchanged, so raw key names pass through.
 std::string key_for(const std::string& action);
 
-// HTTP server bind port (default 18080).
+// HTTP server bind port: port (default 18080), or preview_port (default 18082) in Preview.
 int port();
+
+// True inside Minecraft Preview (package Microsoft.MinecraftWindowsBeta).
+bool preview();
+
+// The running game's data folder: %APPDATA%\Minecraft Bedrock, or Minecraft Bedrock Preview.
+std::filesystem::path game_data_dir();
+
+// The running game's deep link scheme: "minecraft" or "minecraft-preview".
+std::string uri_scheme();
 
 // Optional bearer token required on MCP requests ("" = no auth).
 std::string auth_token();

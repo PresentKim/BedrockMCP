@@ -7,10 +7,12 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.BEDROCK_RELAY_PORT ?? 18081);
-const UPSTREAM = process.env.BEDROCK_MCP_URL ?? 'http://127.0.0.1:18080/mcp';
 const INJECTOR = resolve(process.env.BEDROCK_MCP_INJECTOR ?? join(here, '..', 'build', 'relwithdebinfo', 'bedrock_mcp_injector.exe'));
-const GAME_IMAGE = 'Minecraft.Windows.exe';
-const GAME_URI = 'minecraft:';
+const EDITIONS = {
+  release: { name: 'Minecraft', uri: 'minecraft:', spyglass: true, upstream: process.env.BEDROCK_MCP_URL ?? 'http://127.0.0.1:18080/mcp' },
+  preview: { name: 'Minecraft Preview', uri: 'minecraft-preview:', spyglass: false, upstream: process.env.BEDROCK_PREVIEW_MCP_URL ?? 'http://127.0.0.1:18082/mcp' },
+};
+const DEFAULT_EDITION = EDITIONS[process.env.BEDROCK_EDITION] ? process.env.BEDROCK_EDITION : 'release';
 const STARTUP_GRACE_MS = 8000;
 const LAUNCH_TIMEOUT_MS = 120000;
 const CALL_WAIT_MS = 20000;
@@ -34,19 +36,26 @@ function findSpyglass() {
 
 const log = (message) => appendFileSync(logFile, `${new Date().toISOString()} ${message}\n`);
 
+const EDITION_PROPERTY = {
+  type: 'string',
+  enum: Object.keys(EDITIONS),
+  description: `Which game to drive: "release" (Minecraft) or "preview" (Minecraft Preview). Default "${DEFAULT_EDITION}".`,
+};
+
 const STATUS_TOOL = {
   name: 'game_status',
   description: 'Report whether Minecraft is running and whether the bedrock-mcp payload is injected and answering. Calling it launches Minecraft when it is not running.',
-  inputSchema: { type: 'object', properties: {} },
+  inputSchema: { type: 'object', properties: { edition: EDITION_PROPERTY } },
 };
 
 const INSTRUCTIONS = [
   'This server is a relay that keeps Minecraft (Windows, GDK) reachable.',
   'When a tool returns an error that says Minecraft is starting or the payload is being injected, wait the suggested number of seconds and call the same tool again.',
   'The relay launches Minecraft by itself when it is not running, and injects the payload automatically.',
+  `Every tool takes an optional "edition": "release" for Minecraft, "preview" for Minecraft Preview (default "${DEFAULT_EDITION}"). Both can run at once.`,
 ].join(' ');
 
-const state = {
+const newState = () => ({
   phase: 'stopped',
   pid: 0,
   firstSeen: 0,
@@ -56,7 +65,9 @@ const state = {
   launchedAt: 0,
   upstreamSession: '',
   upstreamOk: false,
-};
+});
+
+const states = Object.fromEntries(Object.keys(EDITIONS).map((edition) => [edition, newState()]));
 
 function loadCachedTools() {
   try {
@@ -68,30 +79,31 @@ function loadCachedTools() {
 
 let cachedTools = loadCachedTools();
 
-function findGamePid() {
-  return new Promise((done) => {
-    execFile('tasklist', ['/FI', `IMAGENAME eq ${GAME_IMAGE}`, '/FO', 'CSV', '/NH'], { windowsHide: true }, (err, stdout) => {
-      if (err) return done(0);
-      const match = stdout.match(/^"[^"]+","(\d+)"/m);
-      done(match ? Number(match[1]) : 0);
-    });
-  });
+function withEdition(tool) {
+  const schema = tool.inputSchema ?? { type: 'object' };
+  return { ...tool, inputSchema: { ...schema, properties: { ...(schema.properties ?? {}), edition: EDITION_PROPERTY } } };
 }
 
-function runInjector(dll) {
+function runInjector(args) {
   return new Promise((done) => {
     if (!existsSync(INJECTOR)) return done({ code: -1, output: `injector not found at ${INJECTOR}` });
-    execFile(INJECTOR, dll ? [dll] : [], { windowsHide: true, timeout: 60000 }, (err, stdout, stderr) => {
+    execFile(INJECTOR, args, { windowsHide: true, timeout: 60000 }, (err, stdout, stderr) => {
       done({ code: err ? (err.code ?? 1) : 0, output: `${stdout}${stderr}`.trim() });
     });
   });
 }
 
-function launchGame() {
+async function findGamePid(edition) {
+  const result = await runInjector(['--find', '--edition', edition]);
+  return result.code === 0 ? Number(result.output) || 0 : 0;
+}
+
+function launchGame(edition) {
+  const state = states[edition];
   if (state.launchedAt && Date.now() - state.launchedAt < LAUNCH_TIMEOUT_MS) return;
   state.launchedAt = Date.now();
-  log('launching Minecraft');
-  spawn('cmd.exe', ['/c', 'start', '', GAME_URI], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  log(`launching ${EDITIONS[edition].name}`);
+  spawn('cmd.exe', ['/c', 'start', '', EDITIONS[edition].uri], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
 }
 
 async function readRpc(response) {
@@ -103,53 +115,57 @@ async function readRpc(response) {
   return JSON.parse(text);
 }
 
-async function upstreamPost(body, timeoutMs) {
+async function upstreamPost(edition, body, timeoutMs) {
+  const state = states[edition];
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
   if (state.upstreamSession) headers['Mcp-Session-Id'] = state.upstreamSession;
-  return fetch(UPSTREAM, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+  return fetch(EDITIONS[edition].upstream, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
 }
 
-async function upstreamInitialize() {
+async function upstreamInitialize(edition) {
+  const state = states[edition];
   state.upstreamSession = '';
-  const response = await upstreamPost({
+  const response = await upstreamPost(edition, {
     jsonrpc: '2.0', id: 'relay-init', method: 'initialize',
     params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'bedrock-relay', version: '1' } },
   }, 5000);
   if (!response.ok) throw new Error(`initialize HTTP ${response.status}`);
   await readRpc(response);
   state.upstreamSession = response.headers.get('mcp-session-id') ?? '';
-  await upstreamPost({ jsonrpc: '2.0', method: 'notifications/initialized' }, 5000).catch(() => {});
+  await upstreamPost(edition, { jsonrpc: '2.0', method: 'notifications/initialized' }, 5000).catch(() => {});
 }
 
-async function upstreamRequest(method, params, timeoutMs = 60000) {
+async function upstreamRequest(edition, method, params, timeoutMs = 60000) {
   const body = { jsonrpc: '2.0', id: randomUUID(), method, params };
-  let response = await upstreamPost(body, timeoutMs);
+  let response = await upstreamPost(edition, body, timeoutMs);
   if (response.status === 400 || response.status === 404) {
-    await upstreamInitialize();
-    response = await upstreamPost(body, timeoutMs);
+    await upstreamInitialize(edition);
+    response = await upstreamPost(edition, body, timeoutMs);
   }
   if (!response.ok) throw new Error(`${method} HTTP ${response.status}`);
   return readRpc(response);
 }
 
-async function refreshTools() {
-  const reply = await upstreamRequest('tools/list', {}, 10000);
+async function refreshTools(edition) {
+  const reply = await upstreamRequest(edition, 'tools/list', {}, 10000);
   const tools = reply.result?.tools;
   if (!Array.isArray(tools) || tools.length === 0) return;
   cachedTools = tools;
   writeFileSync(toolsFile, JSON.stringify(tools, null, 2));
 }
 
-async function tick() {
-  const pid = await findGamePid();
+async function tick(edition) {
+  const state = states[edition];
+  const name = EDITIONS[edition].name;
+  const pid = await findGamePid(edition);
   if (!pid) {
-    if (state.pid) log(`Minecraft exited (pid ${state.pid})`);
+    if (state.pid) log(`${name} exited (pid ${state.pid})`);
     Object.assign(state, { pid: 0, firstSeen: 0, injectedPid: 0, attempts: 0, upstreamOk: false, upstreamSession: '' });
     state.phase = state.launchedAt && Date.now() - state.launchedAt < LAUNCH_TIMEOUT_MS ? 'launching' : 'stopped';
     return;
   }
   if (pid !== state.pid) {
-    log(`Minecraft found (pid ${pid})`);
+    log(`${name} found (pid ${pid})`);
     Object.assign(state, { pid, firstSeen: Date.now(), injectedPid: 0, attempts: 0, lastError: '', upstreamOk: false, upstreamSession: '' });
   }
   state.launchedAt = 0;
@@ -160,27 +176,27 @@ async function tick() {
     }
     state.phase = 'injecting';
     state.attempts += 1;
-    const result = await runInjector();
-    log(`inject attempt ${state.attempts} for pid ${pid}: exit ${result.code}: ${result.output.replace(/\s+/g, ' ')}`);
+    const result = await runInjector(['--edition', edition]);
+    log(`inject attempt ${state.attempts} for ${name} pid ${pid}: exit ${result.code}: ${result.output.replace(/\s+/g, ' ')}`);
     if (result.code !== 0) {
       state.lastError = result.output.split('\n').pop() || `exit ${result.code}`;
       return;
     }
     state.injectedPid = pid;
-    const spyglassDll = findSpyglass();
+    const spyglassDll = EDITIONS[edition].spyglass ? findSpyglass() : '';
     if (spyglassDll && existsSync(spyglassDll)) {
-      const spyglass = await runInjector(spyglassDll);
-      log(`spyglass inject for pid ${pid}: exit ${spyglass.code}: ${spyglass.output.replace(/\s+/g, ' ')}`);
+      const spyglass = await runInjector(['--edition', edition, spyglassDll]);
+      log(`spyglass inject for ${name} pid ${pid}: exit ${spyglass.code}: ${spyglass.output.replace(/\s+/g, ' ')}`);
     }
   }
   if (!state.upstreamOk) {
     state.phase = 'connecting';
     try {
-      await upstreamInitialize();
-      await refreshTools();
+      await upstreamInitialize(edition);
+      await refreshTools(edition);
       state.upstreamOk = true;
       state.phase = 'ready';
-      log('payload MCP server is answering');
+      log(`${name} payload MCP server is answering`);
     } catch (err) {
       state.lastError = String(err.message ?? err);
     }
@@ -189,61 +205,67 @@ async function tick() {
 
 async function loop() {
   for (;;) {
-    try {
-      await tick();
-    } catch (err) {
-      log(`tick failed: ${err.stack ?? err}`);
+    for (const edition of Object.keys(EDITIONS)) {
+      try {
+        await tick(edition);
+      } catch (err) {
+        log(`tick failed for ${edition}: ${err.stack ?? err}`);
+      }
     }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
 }
 
-function describeState() {
+function describeState(edition) {
+  const state = states[edition];
+  const name = EDITIONS[edition].name;
   const since = (t) => Math.round((Date.now() - t) / 1000);
   switch (state.phase) {
     case 'ready':
-      return { ready: true, text: `Minecraft is running (pid ${state.pid}) and the bedrock-mcp payload is answering.` };
+      return { ready: true, text: `${name} is running (pid ${state.pid}) and the bedrock-mcp payload is answering.` };
     case 'stopped':
-      return { ready: false, retry: 30, text: 'Minecraft is not running. The relay is launching it now.' };
+      return { ready: false, retry: 30, text: `${name} is not running. The relay is launching it now.` };
     case 'launching':
-      return { ready: false, retry: 15, text: `Minecraft is launching (${since(state.launchedAt)}s since launch). It usually reaches the title screen within a minute.` };
+      return { ready: false, retry: 15, text: `${name} is launching (${since(state.launchedAt)}s since launch). It usually reaches the title screen within a minute.` };
     case 'starting':
-      return { ready: false, retry: 5, text: `Minecraft is starting (pid ${state.pid}, ${since(state.firstSeen)}s). The payload is injected a few seconds after the process appears.` };
+      return { ready: false, retry: 5, text: `${name} is starting (pid ${state.pid}, ${since(state.firstSeen)}s). The payload is injected a few seconds after the process appears.` };
     case 'injecting':
-      return { ready: false, retry: 5, text: `Injecting the bedrock-mcp payload into Minecraft (pid ${state.pid}, attempt ${state.attempts}${state.lastError ? `, last error: ${state.lastError}` : ''}).` };
+      return { ready: false, retry: 5, text: `Injecting the bedrock-mcp payload into ${name} (pid ${state.pid}, attempt ${state.attempts}${state.lastError ? `, last error: ${state.lastError}` : ''}).` };
     default:
-      return { ready: false, retry: 3, text: `The payload is injected into Minecraft (pid ${state.pid}) and its MCP server is starting${state.lastError ? ` (last error: ${state.lastError})` : ''}.` };
+      return { ready: false, retry: 3, text: `The payload is injected into ${name} (pid ${state.pid}) and its MCP server is starting${state.lastError ? ` (last error: ${state.lastError})` : ''}.` };
   }
 }
 
-async function waitForReady() {
+async function waitForReady(edition) {
   const deadline = Date.now() + CALL_WAIT_MS;
-  while (state.phase !== 'ready' && Date.now() < deadline) {
-    if (state.phase === 'stopped') launchGame();
+  while (states[edition].phase !== 'ready' && Date.now() < deadline) {
+    if (states[edition].phase === 'stopped') launchGame(edition);
     await new Promise((r) => setTimeout(r, 500));
   }
-  return describeState();
+  return describeState(edition);
 }
 
 const textResult = (text, isError = false) => ({ content: [{ type: 'text', text }], isError });
 
 async function callTool(params) {
+  const { edition = DEFAULT_EDITION, ...args } = params?.arguments ?? {};
+  if (!EDITIONS[edition]) return textResult(`Unknown edition "${edition}". Use one of: ${Object.keys(EDITIONS).join(', ')}.`, true);
   if (params?.name === STATUS_TOOL.name) {
-    if (state.phase === 'stopped') launchGame();
-    const status = describeState();
+    if (states[edition].phase === 'stopped') launchGame(edition);
+    const status = describeState(edition);
     return textResult(status.ready ? status.text : `${status.text} Call game_status again in about ${status.retry} seconds.`);
   }
-  const status = await waitForReady();
+  const status = await waitForReady(edition);
   if (!status.ready) return textResult(`${status.text} Call ${params?.name} again in about ${status.retry} seconds.`, true);
   try {
-    const reply = await upstreamRequest('tools/call', params);
+    const reply = await upstreamRequest(edition, 'tools/call', { ...params, arguments: args });
     if (reply.error) return textResult(`bedrock-mcp error: ${reply.error.message ?? JSON.stringify(reply.error)}`, true);
     return reply.result;
   } catch (err) {
-    state.upstreamOk = false;
-    state.phase = 'connecting';
-    log(`forward ${params?.name} failed: ${err.message ?? err}`);
-    return textResult(`The bedrock-mcp payload did not answer (${err.message ?? err}). Minecraft may have closed or restarted; the relay is reconnecting. Call ${params?.name} again in about 5 seconds.`, true);
+    states[edition].upstreamOk = false;
+    states[edition].phase = 'connecting';
+    log(`forward ${params?.name} to ${edition} failed: ${err.message ?? err}`);
+    return textResult(`The bedrock-mcp payload did not answer (${err.message ?? err}). ${EDITIONS[edition].name} may have closed or restarted; the relay is reconnecting. Call ${params?.name} again in about 5 seconds.`, true);
   }
 }
 
@@ -262,7 +284,7 @@ async function handle(message) {
     case 'ping':
       return reply({});
     case 'tools/list':
-      return reply({ tools: [STATUS_TOOL, ...cachedTools] });
+      return reply({ tools: [STATUS_TOOL, ...cachedTools.map(withEdition)] });
     case 'tools/call':
       return reply(await callTool(params));
     default:
@@ -309,6 +331,6 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  log(`relay listening on 127.0.0.1:${PORT}, upstream ${UPSTREAM}, injector ${INJECTOR}`);
+  log(`relay listening on 127.0.0.1:${PORT}, upstreams ${Object.entries(EDITIONS).map(([k, v]) => `${k} ${v.upstream}`).join(', ')}, default ${DEFAULT_EDITION}, injector ${INJECTOR}`);
   loop();
 });

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <appmodel.h>
 #include <shlobj.h>
 
 #include <filesystem>
@@ -29,6 +30,11 @@ const char* kDefaultFeedSig =
     "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48 44 89 CF 44 89 C3 89 D5 "
     "48 89 CE 44 0F B7 A4 24 C0 00 00 00 44 0F B7 AC 24 B8 00 00 00 44 0F B7 "
     "BC 24 B0 00 00 00 0F B6 84 24 C8 00 00 00";
+// Preview 1.26.70.26, which reads one more stack argument.
+const char* kDefaultPreviewFeedSig =
+    "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48 44 89 CF 44 89 C3 89 D5 "
+    "48 89 CE 44 8B B4 24 C8 00 00 00 44 0F B7 A4 24 C0 00 00 00 44 0F B7 AC "
+    "24 B8 00 00 00 44 0F B7 84 24 B0 00 00 00 0F B6 84 24 D0 00 00 00";
 std::string g_feed_signature = kDefaultFeedSig;
 bool g_ui_auto_reload = true;
 bool g_spyglass_start_hidden = true;
@@ -56,6 +62,15 @@ fs::path appdata()
     return base;
 }
 
+bool detect_preview()
+{
+    wchar_t family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1] = {};
+    UINT32 length = PACKAGE_FAMILY_NAME_MAX_LENGTH + 1;
+    if (GetCurrentPackageFamilyName(&length, family) != ERROR_SUCCESS)
+        return false;
+    return std::wstring(family).rfind(L"Microsoft.MinecraftWindowsBeta_", 0) == 0;
+}
+
 // Directory of this DLL (where the injector and config.json sit).
 fs::path dll_dir()
 {
@@ -76,7 +91,7 @@ fs::path config_path()
 // Pick the most recently modified options.txt across all Bedrock user profiles.
 fs::path auto_options_path()
 {
-    fs::path users = appdata() / L"Minecraft Bedrock" / L"Users";
+    fs::path users = game_data_dir() / L"Users";
     std::error_code ec;
     fs::path best;
     fs::file_time_type best_time{};
@@ -126,9 +141,11 @@ void parse_options(const fs::path& path)
 void load()
 {
     Json j{{"port", 18080},
+           {"preview_port", 18082},
            {"auth_token", ""},
            {"input_mode", "feed"},
            {"feed_signature", kDefaultFeedSig},
+           {"preview_feed_signature", kDefaultPreviewFeedSig},
            {"options_path", ""},
            {"keybind_overrides", Json::object()},
            {"ui_auto_reload", true},
@@ -155,12 +172,13 @@ void load()
         out << j.dump(2);
     }
 
-    g_port = j.value("port", 18080);
+    g_port = preview() ? j.value("preview_port", 18082) : j.value("port", 18080);
     g_auth_token = j.value("auth_token", std::string());
     g_input_mode = j.value("input_mode", std::string("feed"));
-    g_feed_signature = j.value("feed_signature", std::string(kDefaultFeedSig));
+    g_feed_signature = preview() ? j.value("preview_feed_signature", std::string(kDefaultPreviewFeedSig))
+                                 : j.value("feed_signature", std::string(kDefaultFeedSig));
     if (g_feed_signature.empty())
-        g_feed_signature = kDefaultFeedSig;
+        g_feed_signature = preview() ? kDefaultPreviewFeedSig : kDefaultFeedSig;
     g_overrides.clear();
     if (j["keybind_overrides"].is_object())
         for (auto& [action, key] : j["keybind_overrides"].items())
@@ -237,7 +255,23 @@ std::vector<std::wstring> ui_watch_dirs()
 {
     if (!g_ui_watch_dirs.empty())
         return g_ui_watch_dirs;
-    return {(appdata() / L"Minecraft Bedrock" / L"Users").wstring()};
+    return {(game_data_dir() / L"Users").wstring()};
+}
+
+bool preview()
+{
+    static const bool value = detect_preview();
+    return value;
+}
+
+fs::path game_data_dir()
+{
+    return appdata() / (preview() ? L"Minecraft Bedrock Preview" : L"Minecraft Bedrock");
+}
+
+std::string uri_scheme()
+{
+    return preview() ? "minecraft-preview" : "minecraft";
 }
 
 } // namespace config

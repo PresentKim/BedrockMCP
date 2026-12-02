@@ -129,10 +129,11 @@ std::string url_encode(const std::string& s)
     return out;
 }
 
-Json open_minecraft_uri(const std::string& uri)
+Json open_minecraft_uri(std::string uri)
 {
     if (uri.rfind("minecraft:", 0) != 0)
         return error_result("uri must start with minecraft:");
+    uri = config::uri_scheme() + uri.substr(9);
     int wlen = MultiByteToWideChar(CP_UTF8, 0, uri.c_str(), -1, nullptr, 0);
     std::wstring wide(wlen, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, uri.c_str(), -1, wide.data(), wlen);
@@ -915,7 +916,7 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                          "only with 'download' true (the URLs are signed and expire). spyglass must be "
                          "injected before joining the server, which the relay does when it injects the payload."},
         {"content_log", "Last 'lines' (default 40, max 500) lines of the game's newest content log "
-                        "(%APPDATA%\\Minecraft Bedrock\\logs\\ContentLog*.txt), optionally only lines "
+                        "(%APPDATA%\\Minecraft Bedrock[ Preview]\\logs\\ContentLog*.txt), optionally only lines "
                         "containing 'filter' (e.g. '[UI]', 'error')."},
         {"ui_screen", "Name of the active legacy JSON UI screen with its control, binding and factory "
                       "counts (Conduit diagnostics). Fails on Ore UI screens; use ore_tree there."},

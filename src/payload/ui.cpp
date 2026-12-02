@@ -464,14 +464,9 @@ void paint_boxes(unsigned char* pixels, unsigned pitch, int width, int height, c
 
 fs::path content_log_file()
 {
-    fs::path base;
-    PWSTR p = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p)))
-        base = p;
-    CoTaskMemFree(p);
     std::error_code ec;
     fs::path newest;
-    for (const auto& entry : fs::directory_iterator(base / L"Minecraft Bedrock" / L"logs", ec))
+    for (const auto& entry : fs::directory_iterator(config::game_data_dir() / L"logs", ec))
     {
         const std::wstring name = entry.path().filename().wstring();
         if (name.rfind(L"ContentLog", 0) == 0 && entry.path().extension() == L".txt" &&
@@ -850,8 +845,8 @@ Result content_log(int lines, const std::string& filter)
 {
     const fs::path log = content_log_file();
     if (log.empty())
-        return {false, "no ContentLog*.txt in %APPDATA%\\Minecraft Bedrock\\logs; the game writes it only "
-                       "when its content log file option is on"};
+        return {false, "no ContentLog*.txt in " + (config::game_data_dir() / L"logs").string() +
+                           "; the game writes it only when its content log file option is on"};
     auto all = log_lines(read_from(log, 0), filter);
     lines = std::clamp(lines, 1, 500);
     const std::size_t first = all.size() > static_cast<std::size_t>(lines) ? all.size() - lines : 0;
