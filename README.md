@@ -73,7 +73,7 @@ Point the client at `http://127.0.0.1:18081/mcp` instead of port 18080. After in
 
 ## Notes
 
-* Both mouse and keyboard input work without window focus, and no tool moves focus to the game window, so you can keep working in other windows. Single-player pauses when the window loses focus, so in-world play in a local world needs you to focus the window yourself.
+* Both mouse and keyboard input work without window focus, and no tool moves focus to the game window, so you can keep working in other windows. Single-player opens the pause menu when the window loses focus; turn off "Show Pause Menu on Focus Lost" in the game's settings (or `options_set` `pause_menu_on_focus_lost` to `0`) and a local world keeps running in the background, so movement and `look` work while you use other windows.
 * The mouse tools need `feed_ready: true` in `state`. It turns true without user input once the game has decrypted `MouseDevice::feed`; the payload then finds the static `MouseDevice` its callers pass.
 * The Conduit hooks log to `%LOCALAPPDATA%\BedrockMCP\conduit.log`, and the overlay to `overlay.log` (factory rows while F3 is open). The overlay polls F3 and F5 every 15 ms, so synthetic key presses must be held briefly; the `key` tool's PostMessage presses do not reach it. Control types in `ui_tree` are known only for controls created after injection; `ui_reload` rebuilds them.
 * Re-inject after each game restart.

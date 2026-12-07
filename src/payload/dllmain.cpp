@@ -976,9 +976,9 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                   "retry."},
         {"move", "Move the mouse to client (x,y). Use method 'feed' to position without focus; the "
                  "next 'click' lands here. Needs feed_ready (see state)."},
-        {"look", "Relative camera look for in-world (dx,dy) through feed. Single-player pauses when the "
-                 "window is unfocused; the MCP never focuses the window, so turning in a local world needs the "
-                 "user to focus it. Needs feed_ready."},
+        {"look", "Relative camera look for in-world (dx,dy) through feed. Works without focus. A local world "
+                 "opens the pause menu when the window loses focus unless the option pause_menu_on_focus_lost "
+                 "is 0. Needs feed_ready."},
         {"scroll", "Scroll the mouse wheel (positive up). Works for scrollable menus only; the "
                    "in-world hotbar does not respond, because the game reads the wheel via GameInput "
                    "which ignores injected scroll. Use number keys for hotbar slots."},
