@@ -97,9 +97,8 @@ std::optional<Key> resolve_key(std::string name)
     return it->second;
 }
 
-// A delivery backend for synthesized input. SendInputMethod drives the OS input
-// queue (foreground window only); PostMessageMethod posts straight to the game
-// window (no focus needed, but Raw Input paths may ignore it).
+// A delivery backend for synthesized input. PostMessageMethod posts straight to
+// the game window (no focus needed, but Raw Input paths may ignore it).
 class InputMethod {
   public:
     virtual ~InputMethod() = default;
@@ -108,102 +107,6 @@ class InputMethod {
     virtual void button(MouseButton button, bool down) = 0;
     virtual bool move_to(int x, int y) = 0; // client coordinates
     virtual void scroll(int amount) = 0;
-};
-
-class SendInputMethod : public InputMethod {
-  public:
-    void key(const Key& key, bool down) override
-    {
-        WORD scan = static_cast<WORD>(MapVirtualKeyW(key.vk, MAPVK_VK_TO_VSC));
-        INPUT in{};
-        in.type = INPUT_KEYBOARD;
-        in.ki.wScan = scan;
-        in.ki.dwFlags = KEYEVENTF_SCANCODE;
-        if (!down)
-            in.ki.dwFlags |= KEYEVENTF_KEYUP;
-        if (key.extended)
-            in.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
-        SendInput(1, &in, sizeof(in));
-    }
-
-    void character(wchar_t ch) override
-    {
-        for (bool down : {true, false})
-        {
-            INPUT in{};
-            in.type = INPUT_KEYBOARD;
-            in.ki.wScan = ch;
-            in.ki.dwFlags = KEYEVENTF_UNICODE | (down ? 0 : KEYEVENTF_KEYUP);
-            SendInput(1, &in, sizeof(in));
-        }
-    }
-
-    void button(MouseButton b, bool down) override
-    {
-        DWORD flag = 0;
-        switch (b)
-        {
-        case MouseButton::Left:
-            flag = down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP;
-            break;
-        case MouseButton::Right:
-            flag = down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP;
-            break;
-        case MouseButton::Middle:
-            flag = down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP;
-            break;
-        }
-        emit(flag);
-    }
-
-    bool move_to(int x, int y) override
-    {
-        HWND hwnd = find_game_window();
-        if (!hwnd)
-            return false;
-        POINT pt{x, y};
-        ClientToScreen(hwnd, &pt);
-
-        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        if (vw <= 1 || vh <= 1)
-            return false;
-
-        INPUT in{};
-        in.type = INPUT_MOUSE;
-        in.mi.dx = static_cast<LONG>((pt.x - vx) * 65535.0 / (vw - 1));
-        in.mi.dy = static_cast<LONG>((pt.y - vy) * 65535.0 / (vh - 1));
-        in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-        SendInput(1, &in, sizeof(in));
-        return true;
-    }
-
-    void scroll(int amount) override
-    {
-        emit(MOUSEEVENTF_WHEEL, static_cast<DWORD>(amount * WHEEL_DELTA));
-    }
-
-    void relative(int dx, int dy)
-    {
-        INPUT in{};
-        in.type = INPUT_MOUSE;
-        in.mi.dx = dx;
-        in.mi.dy = dy;
-        in.mi.dwFlags = MOUSEEVENTF_MOVE;
-        SendInput(1, &in, sizeof(in));
-    }
-
-  private:
-    static void emit(DWORD flags, DWORD data = 0)
-    {
-        INPUT in{};
-        in.type = INPUT_MOUSE;
-        in.mi.dwFlags = flags;
-        in.mi.mouseData = data;
-        SendInput(1, &in, sizeof(in));
-    }
 };
 
 class PostMessageMethod : public InputMethod {
@@ -297,13 +200,11 @@ class PostMessageMethod : public InputMethod {
     POINT pos_{0, 0};
 };
 
-SendInputMethod g_send;
 PostMessageMethod g_post;
 
 // Calls MouseDevice::feed below GameInput. Mouse only; keyboard/scroll delegate to
-// PostMessage so they stay focus-free too. When feed is not available (e.g. a game
-// update changed the signature, or it is not decrypted yet), mouse falls back to
-// SendInput so the tool degrades to focus-required rather than failing outright.
+// PostMessage. When feed is not available (e.g. a game update changed the
+// signature, or it is not decrypted yet), mouse falls back to PostMessage.
 class FeedMethod : public InputMethod {
   public:
     void key(const Key& key, bool down) override { g_post.key(key, down); }
@@ -312,7 +213,7 @@ class FeedMethod : public InputMethod {
     {
         if (!feed::ready())
         {
-            g_send.button(b, down);
+            g_post.button(b, down);
             return;
         }
         int id = b == MouseButton::Left ? 1 : b == MouseButton::Right ? 2 : 3;
@@ -321,7 +222,7 @@ class FeedMethod : public InputMethod {
     bool move_to(int x, int y) override
     {
         if (!feed::ready())
-            return g_send.move_to(x, y);
+            return g_post.move_to(x, y);
         feed::move(x, y);
         return true;
     }
@@ -329,15 +230,13 @@ class FeedMethod : public InputMethod {
 };
 
 FeedMethod g_feed;
-std::atomic<Method> g_default_method{Method::Send};
+std::atomic<Method> g_default_method{Method::Feed};
 
 InputMethod& backend(Method m)
 {
     if (m == Method::Post)
         return g_post;
-    if (m == Method::Feed)
-        return g_feed;
-    return g_send;
+    return g_feed;
 }
 
 } // namespace
@@ -402,12 +301,10 @@ bool move_to(int x, int y, Method method)
     return backend(method).move_to(x, y);
 }
 
-void move_relative(int dx, int dy, Method method)
+void move_relative(int dx, int dy)
 {
-    if (method == Method::Feed && feed::ready())
+    if (feed::ready())
         feed::look(dx, dy);
-    else
-        g_send.relative(dx, dy);
 }
 
 bool feed_ready()
@@ -418,41 +315,6 @@ bool feed_ready()
 void scroll(int amount, Method method)
 {
     backend(method).scroll(amount);
-}
-
-bool focus_game()
-{
-    HWND hwnd = find_game_window();
-    if (!hwnd)
-        return false;
-    if (GetForegroundWindow() == hwnd)
-        return true;
-    if (IsIconic(hwnd))
-        ShowWindow(hwnd, SW_RESTORE);
-
-    // A background process (the game, while another window is focused) is normally
-    // barred from taking the foreground. Attaching to the current foreground thread's
-    // input queue lifts that restriction long enough to raise the game window.
-    DWORD fg_thread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
-    DWORD self_thread = GetCurrentThreadId();
-    bool attached = fg_thread && fg_thread != self_thread &&
-                    AttachThreadInput(self_thread, fg_thread, TRUE);
-    BringWindowToTop(hwnd);
-    SetForegroundWindow(hwnd);
-    SetFocus(hwnd);
-    if (attached)
-        AttachThreadInput(self_thread, fg_thread, FALSE);
-
-    // Wine activates the window asynchronously, so the foreground switch can land
-    // after SetForegroundWindow returns.
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-    while (GetForegroundWindow() != hwnd)
-    {
-        if (std::chrono::steady_clock::now() >= deadline)
-            return false;
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
-    return true;
 }
 
 } // namespace input

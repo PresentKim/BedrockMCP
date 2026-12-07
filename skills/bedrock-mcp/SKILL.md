@@ -51,8 +51,8 @@ Which system a given screen uses can change between game versions, so check inst
 
 ## In a world
 
-- Single-player pauses when the window loses focus, so movement and `look` in a local world need `focus` first. Servers keep running without focus.
-- Move with `hold_key` (`forward`, `sprint` + `forward` in `batch`), turn with `look` (method `feed`), hotbar with number keys (`scroll` does not reach the hotbar).
+- No tool moves focus to the game window, so the user can keep working in other windows. Single-player pauses when the window loses focus, so movement and `look` in a local world only work while the user has the window focused; ask them instead of trying to focus it. Servers keep running without focus.
+- Move with `hold_key` (`forward`, `sprint` + `forward` in `batch`), turn with `look`, hotbar with number keys (`scroll` does not reach the hotbar).
 - Commands: `send_chat` with `/gamemode creative`, `/tp`, `/time set day`, and so on.
 
 ## Options, UI development, packets
@@ -67,5 +67,5 @@ Which system a given screen uses can change between game versions, so check inst
 - Wrong screen or stuck dialog: `main_menu`.
 - `feed is not ready`: wait a few seconds and retry; `state` shows `feed_ready`.
 - `ore_*` says no view or unknown cohtml build: Ore UI tools exist only for game 1.26.65.1; fall back to `screenshot` plus `move`/`click`.
-- `the game's UI thread did not run a frame`: the game is minimized or loading; wait or `focus`.
+- `the game's UI thread did not run a frame`: the game is minimized or loading; wait, or ask the user to restore the window.
 - Build-specific tools (`send_chat`, `options_set`, `ore_*`, `main_menu`, server tools) say so in their error on another game build.

@@ -104,8 +104,6 @@ input::Method method_of(const Json& args)
     std::string m = args.value("method", std::string());
     if (m == "post" || m == "postmessage")
         return input::Method::Post;
-    if (m == "send" || m == "sendinput")
-        return input::Method::Send;
     if (m == "feed")
         return input::Method::Feed;
     return input::default_method();
@@ -175,12 +173,12 @@ Json object_schema(Json properties = Json::object(), Json required = Json::array
 
 Json method_prop()
 {
-    return Json{{"type", "string"}, {"enum", Json::array({"send", "post", "feed"})},
+    return Json{{"type", "string"}, {"enum", Json::array({"post", "feed"})},
                 {"description",
-                 "Input delivery. Mouse: use 'feed' (calls MouseDevice::feed, no focus, the only "
-                 "method the game accepts for mouse buttons; 'send'/'post' mouse clicks are ignored "
-                 "by GameInput). Keyboard: 'post' (PostMessage, no focus). 'send' (SendInput) needs "
-                 "window focus and is only a fallback. Omit to use the configured default (feed)."}};
+                 "Input delivery; neither needs or changes window focus. Mouse: use 'feed' (calls "
+                 "MouseDevice::feed, the only method the game accepts for mouse buttons; 'post' mouse "
+                 "clicks are ignored by GameInput). Keyboard: both use PostMessage. Omit to use the "
+                 "configured default (feed)."}};
 }
 
 // Run one input action synchronously (used by the batch tool so several actions
@@ -202,7 +200,7 @@ void run_action(const std::string& tool, const Json& a)
     else if (tool == "move")
         input::move_to(a.value("x", 0), a.value("y", 0), m);
     else if (tool == "look")
-        input::move_relative(a.value("dx", 0), a.value("dy", 0), m);
+        input::move_relative(a.value("dx", 0), a.value("dy", 0));
     else if (tool == "scroll")
         input::scroll(a.value("amount", 0), m);
     else if (tool == "click")
@@ -333,8 +331,6 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
             std::string msg = args.value("message", std::string());
             std::string chat_key = config::key_for("chat");
             return enqueue_input([=] {
-                if (m == input::Method::Send)
-                    input::focus_game();
                 input::send_key(chat_key, input::KeyAction::Press, m);
                 std::this_thread::sleep_for(std::chrono::milliseconds(120));
                 input::type_text(msg, m);
@@ -386,13 +382,13 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
 
     tm.register_tool(Tool{
         "look",
-        object_schema({{"dx", num}, {"dy", num}, {"method", method_prop()}},
-                      Json::array({"dx", "dy"})),
+        object_schema({{"dx", num}, {"dy", num}}, Json::array({"dx", "dy"})),
         Json(),
         [](const Json& args) -> Json {
+            if (!input::feed_ready())
+                return error_result("feed is not ready yet (see state); retry in a few seconds");
             int dx = args.value("dx", 0), dy = args.value("dy", 0);
-            input::Method m = method_of(args);
-            return enqueue_input([=] { input::move_relative(dx, dy, m); });
+            return enqueue_input([=] { input::move_relative(dx, dy); });
         }});
 
     tm.register_tool(Tool{"scroll", object_schema({{"amount", num}, {"method", method_prop()}},
@@ -426,12 +422,6 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
                               int ms = args.value("ms", 0);
                               if (ms > 0 && ms <= 10000)
                                   std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-                              return text_result("ok");
-                          }});
-
-    tm.register_tool(Tool{"focus", object_schema(), Json(), [](const Json&) -> Json {
-                              if (!input::focus_game())
-                                  return error_result("could not bring the game to the foreground");
                               return text_result("ok");
                           }});
 
@@ -979,21 +969,20 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                  "An Ore UI text field must be focused first: click it with ore_click, which focuses it."},
         {"chat", "Open chat, type a message and send it (keyboard, no focus needed)."},
         {"click", "Mouse button (left/right/middle; click/down/up). IMPORTANT: the game reads mouse "
-                  "buttons via GameInput and IGNORES 'send'/'post' clicks - use method 'feed' for "
+                  "buttons via GameInput and IGNORES 'post' clicks - use method 'feed' for "
                   "clicks that register. The click lands at the last 'move' position. Needs feed_ready. "
                   "Input is applied asynchronously in FIFO order, so 'ok' means queued; after a click "
                   "that triggers a heavy transition, wait then re-check with screenshot/state, do not "
                   "retry."},
         {"move", "Move the mouse to client (x,y). Use method 'feed' to position without focus; the "
                  "next 'click' lands here. Needs feed_ready (see state)."},
-        {"look", "Relative camera look for in-world (dx,dy). Use method 'feed'. Only has effect while "
-                 "the game is active - single-player pauses when the window is unfocused. Needs feed_ready."},
+        {"look", "Relative camera look for in-world (dx,dy) through feed. Single-player pauses when the "
+                 "window is unfocused; the MCP never focuses the window, so turning in a local world needs the "
+                 "user to focus it. Needs feed_ready."},
         {"scroll", "Scroll the mouse wheel (positive up). Works for scrollable menus only; the "
                    "in-world hotbar does not respond, because the game reads the wheel via GameInput "
                    "which ignores injected scroll. Use number keys for hotbar slots."},
         {"wait", "Sleep for a number of milliseconds (max 10000)."},
-        {"focus", "Bring the Minecraft window to the foreground. Only needed for 'send' input; "
-                  "'feed' mouse and 'post' keyboard do not need focus."},
         {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
                      "running game; prefer main_menu, open_play_screen, add_server and connect_server."},
         {"add_server", "Add an external server to the Servers tab list. 'port' defaults to 19132. The default "
@@ -1026,9 +1015,7 @@ DWORD WINAPI start_server(LPVOID)
     chat::init();
     oreui::init();
     std::string mode = config::input_mode();
-    input::set_default_method(mode == "postmessage" ? input::Method::Post
-                              : mode == "feed"       ? input::Method::Feed
-                                                     : input::Method::Send);
+    input::set_default_method(mode == "postmessage" ? input::Method::Post : input::Method::Feed);
 
     auto* tools = new fastmcpp::tools::ToolManager();
     register_tools(*tools);

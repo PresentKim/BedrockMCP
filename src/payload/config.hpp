@@ -28,7 +28,7 @@ std::string uri_scheme();
 // Optional bearer token required on MCP requests ("" = no auth).
 std::string auth_token();
 
-// Default input delivery: "sendinput", "postmessage" or "feed".
+// Default input delivery: "postmessage" or "feed".
 std::string input_mode();
 
 // Byte-pattern signature for MouseDevice::feed (version-specific; editable so a
