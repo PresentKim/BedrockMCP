@@ -9,9 +9,12 @@ The bedrock MCP server runs inside `Minecraft.Windows.exe` (injected payload). T
 
 ## Work loop
 
+0. Once per session (and whenever a tool says something is unavailable): `health` lists which parts work on this game build (mouse feed, JSON UI, live options, direct chat, Ore UI, packet capture) and why the others do not.
 1. Look: `screenshot` (default 1280x720; its text line gives the image-to-client formula) and the screen readers below.
 2. Act with the tool for the screen type.
-3. Verify. Input tools answer `ok` when the action is queued, not when it took effect. Check with `screenshot`, `wait_for_screen`, `screen_stack` or a screen reader. Do not repeat an action before checking.
+3. Verify. Input tools answer `ok` when the action is queued, not when it took effect. Pass `screenshot_after_ms` (for example 500) to any input tool to get a screenshot of the result in the same call, or `wait: true` to return once it ran; otherwise check with `screenshot`, `wait_for_screen`, `screen_stack` or a screen reader. Do not repeat an action before checking.
+
+`screenshot` takes `format: "jpeg"` (much smaller) and a `region` in client pixels for reading small text.
 
 All coordinates for `move`, `click`, `ui_*` and `ore_*` are client pixels of the game window (see `state` for the size).
 
@@ -39,12 +42,13 @@ Which system a given screen uses can change between game versions, so check inst
 
 - Legacy JSON UI: `ui_click` with a control `name` from `ui_tree` (exact match first, then substring; `index` picks among matches).
 - Ore UI: `ore_click` with `text` (element text, aria-label, placeholder or input value) or a CSS `selector`, plus `index`.
+- Not sure which system: `click_text` looks for the text in Ore UI first, then for a JSON UI control name.
 - Anything else (world, panorama, a spot from a screenshot): `move` to client x,y, then `click`. Mouse tools need `feed_ready: true` in `state`.
 
 ## Typing and keys
 
 - Ore UI text field: `ore_click` on the input (it focuses the field; a plain mouse click does not), then `type`. Check the value with `ore_tree` or `ore_eval`.
-- Chat or commands: prefer `send_chat` (`text` starting with `/` runs a command); it needs a world or server and needs no chat screen. `chat` is the keyboard fallback.
+- Chat or commands: `chat` (or `send_chat`) with a `message` starting with `/` runs a command; `chat` uses direct chat where the build supports it and falls back to the keyboard. Read the replies and command output with `chat_log` (pass the `after` it returns to read only newer lines).
 - `key`: names are letters, digits, single punctuation characters, `f1`-`f24`, `space`, `enter`, `escape`, `tab`, `backspace`, `shift`, `ctrl`, `alt`, `arrowup`/`arrowdown`/`arrowleft`/`arrowright`, `home`, `end`, `pageup`, `pagedown`, `numpad0`-`numpad9`, `vk:<code>`, or a configured action: `forward`, `back`, `left`, `right`, `jump`, `sneak`, `sprint`, `chat`, `command`, `inventory`, `drop`, `pause`. `left`/`right` are strafe (a/d), not arrow keys. An unknown name is an error.
 - Escape and Backspace go back in menus. Escape on the main menu opens "Do you want to exit Minecraft?": dismiss it by finding its cancel control with `ui_tree` and `ui_click`, or with `main_menu`; never confirm it unless asked to quit.
 - `hold_key` holds one key for `duration` ms. For several keys at once or exact timing use `batch` (for example double-tap jump to fly).
@@ -60,10 +64,11 @@ Which system a given screen uses can change between game versions, so check inst
 - `options_get` (filter by save name, e.g. `gfx_viewdistance`) and `options_set` (value in the units `options_get` shows; it saves options.txt).
 - Resource pack JSON UI work: edit `ui/*.json`, then `ui_reload` (with a diff of moved controls and content log errors), or rely on `ui_auto_reload`; `content_log` shows errors; `ui_overlay` shows the F3 panel.
 - Ore UI scripting: `ore_eval` runs JS in each view (`view` filters by URL); `engine` and `window.__commands__` are available; `ore_command` with no `group` lists native command groups.
-- Packets (the payload's own capture): `packet_capture` (status, restart, pause, resume), `packet_info`, `packet_find`, `packet_get` (adds the client's reflection-decoded fields on release 1.26.70), `packet_wait`, `packet_session` around an action, `packet_failures`, `packet_packs`. Captures contain login tokens; do not share them.
+- Packets (the payload's own capture): `packet_capture` (status, restart, pause, resume), `packet_info`, `packet_find`, `packet_get` (adds the client's reflection-decoded fields on release 1.26.70), `packet_wait`, `packet_session` around an action, `packet_failures`, `packet_packs`. Captures contain login tokens: the tools hide Login and handshake packets unless `reveal_secrets` is true; do not reveal them.
 
 ## Recovering
 
+- A key or movement keeps going, or the input queue is full: `input_reset`.
 - Wrong screen or stuck dialog: `main_menu`.
 - `feed is not ready`: wait a few seconds and retry; `state` shows `feed_ready`.
 - `ore_*` says no view or unknown cohtml build: Ore UI tools exist only for the cohtml build that game 1.26.65.1, 1.26.70.3 and Preview 1.26.70.26 ship; fall back to `screenshot` plus `move`/`click`.

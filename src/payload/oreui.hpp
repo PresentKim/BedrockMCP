@@ -14,6 +14,9 @@ struct Result {
 
 void init();
 
+// "installed" when ready, else why not (unsupported build, still installing, ...).
+std::string status();
+
 // Evaluates `script` (a JS expression or statements whose completion value is the result) once in
 // every open Ore UI view whose URL contains `view`. The text is a JSON array of {view, url, value}
 // or {view, url, error}.

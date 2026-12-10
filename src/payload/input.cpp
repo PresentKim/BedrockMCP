@@ -6,6 +6,8 @@
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -239,6 +241,11 @@ InputMethod& backend(Method m)
     return g_feed;
 }
 
+// Keys and buttons a call left down, so release_all can let them go.
+std::mutex g_held_mutex;
+std::map<std::pair<WORD, bool>, Method> g_held_keys;
+std::map<MouseButton, Method> g_held_buttons;
+
 } // namespace
 
 void set_default_method(Method m)
@@ -271,6 +278,11 @@ bool send_key(const std::string& name, KeyAction action, Method method)
         b.key(*key, true);
     if (action == KeyAction::Press || action == KeyAction::Up)
         b.key(*key, false);
+    std::lock_guard lock(g_held_mutex);
+    if (action == KeyAction::Down)
+        g_held_keys[{key->vk, key->extended}] = method;
+    else
+        g_held_keys.erase({key->vk, key->extended});
     return true;
 }
 
@@ -294,6 +306,27 @@ void mouse_button(MouseButton button, KeyAction action, Method method)
         b.button(button, true);
     if (action == KeyAction::Press || action == KeyAction::Up)
         b.button(button, false);
+    std::lock_guard lock(g_held_mutex);
+    if (action == KeyAction::Down)
+        g_held_buttons[button] = method;
+    else
+        g_held_buttons.erase(button);
+}
+
+int release_all()
+{
+    std::map<std::pair<WORD, bool>, Method> keys;
+    std::map<MouseButton, Method> buttons;
+    {
+        std::lock_guard lock(g_held_mutex);
+        keys.swap(g_held_keys);
+        buttons.swap(g_held_buttons);
+    }
+    for (const auto& [key, method] : keys)
+        backend(method).key(Key{key.first, key.second}, false);
+    for (const auto& [button, method] : buttons)
+        backend(method).button(button, false);
+    return static_cast<int>(keys.size() + buttons.size());
 }
 
 bool move_to(int x, int y, Method method)

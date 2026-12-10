@@ -22,4 +22,7 @@ Result live(const std::string& filter, int limit);
 // Set an option by save name from a value string, the way the Settings screen does, and save.
 Result set(const std::string& key, const std::string& value);
 
+// "installed" when ready, else why not (unsupported build, still installing, ...).
+std::string status();
+
 } // namespace options

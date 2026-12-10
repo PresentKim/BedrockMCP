@@ -39,4 +39,7 @@ bool feed_ready();
 
 void scroll(int amount, Method method);
 
+// Release every key and mouse button a 'down' action left pressed; returns how many.
+int release_all();
+
 } // namespace input

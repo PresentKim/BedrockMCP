@@ -17,4 +17,7 @@ void init();
 // Text starting with '/' runs as a command, anything else is sent as chat.
 Result send(const std::string& text);
 
+// "installed" when ready, else why not (unsupported build, still installing, ...).
+std::string status();
+
 } // namespace chat
