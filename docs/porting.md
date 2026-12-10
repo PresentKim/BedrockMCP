@@ -152,6 +152,8 @@ To support a new build:
 2. Compare its first 48 bytes with `kSignatures`. For 1.26.65.1 it matched the release pattern (`createPacket` at RVA `0x23764d0`, max id `0x169`), and for 1.26.70.3 too (`0x2b65520`, max id `0x170`). If no pattern matches, add one cut from the new bytes; each pattern must match exactly once in `.text`.
 3. Inject and check that `packet_capture` reports hooked classes and that the packet count grows while you play.
 
+Checked in game on 1.26.70.3 (2026-12-10): no overlay at startup and no spyglass DLL loaded; 243 packet classes hooked; a local world captured about 20k packets with no client decode failures and no drops; client reflection decoded CommandRequest, Text, LevelChunk and StartGame, while PlayerAuthInput (registry-dependent) reports that it needs `packet_eager_fields` (not tested with it on); `packet_session`, `packet_wait`, pause, resume and restart work. In a local world each packet shows twice (out and in), because client and server share the process.
+
 Preview 1.26.70.26 has no pattern yet: `createPacket` (0x3020eb0, max id `0x170`) now opens with a stack cookie, so neither the release pattern nor upstream's 1.26.70.21 preview pattern matches. Cutting a pattern from its bytes is the next step there.
 
 ### Client reflection fields
