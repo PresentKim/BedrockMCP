@@ -66,6 +66,7 @@ std::string base64(const std::string& bytes)
 std::mutex g_input_mutex;
 std::condition_variable g_input_cv;
 std::deque<std::function<void()>> g_input_queue;
+std::string g_input_error; // last exception an input task threw, under g_input_mutex
 
 void input_worker()
 {
@@ -78,7 +79,26 @@ void input_worker()
             task = std::move(g_input_queue.front());
             g_input_queue.pop_front();
         }
-        task();
+        // An exception escaping this thread would end the game, so keep it here.
+        std::string error;
+        try
+        {
+            task();
+        }
+        catch (const std::exception& e)
+        {
+            error = std::string("input task failed: ") + e.what();
+        }
+        catch (...)
+        {
+            error = "input task failed with an unknown exception";
+        }
+        if (!error.empty())
+        {
+            config::log(error);
+            std::lock_guard<std::mutex> lock(g_input_mutex);
+            g_input_error = error;
+        }
     }
 }
 
@@ -166,6 +186,77 @@ std::string unknown_key(const std::string& requested)
            "right, jump, sneak, sprint, chat, command, inventory, drop, pause)";
 }
 
+// Check one batch action before anything in the batch runs, so a field of the wrong type or
+// range is reported to the caller instead of failing on the input thread. Returns "" when valid.
+std::string check_action(const Json& a)
+{
+    if (!a.is_object())
+        return "is not an object";
+    auto it = a.find("tool");
+    if (it == a.end() || !it->is_string())
+        return "needs a string 'tool' (key, type, click, move, look, scroll or wait)";
+    const std::string tool = it->get<std::string>();
+    auto number = [&](const char* key, bool required, double lo, double hi) -> std::string {
+        auto v = a.find(key);
+        if (v == a.end() || v->is_null())
+            return required ? std::string("needs a number '") + key + "'" : std::string();
+        if (!v->is_number())
+            return std::string("'") + key + "' must be a number";
+        const double d = v->get<double>();
+        if (d < lo || d > hi)
+            return std::string("'") + key + "' must be between " + std::to_string(static_cast<long long>(lo)) +
+                   " and " + std::to_string(static_cast<long long>(hi));
+        return {};
+    };
+    auto text = [&](const char* key, bool required, std::initializer_list<const char*> allowed) -> std::string {
+        auto v = a.find(key);
+        if (v == a.end() || v->is_null())
+            return required ? std::string("needs a string '") + key + "'" : std::string();
+        if (!v->is_string())
+            return std::string("'") + key + "' must be a string";
+        if (allowed.size() == 0)
+            return {};
+        const std::string value = v->get<std::string>();
+        std::string names;
+        for (const char* option : allowed)
+        {
+            if (value == option)
+                return {};
+            names += (names.empty() ? "" : ", ") + std::string(option);
+        }
+        return std::string("'") + key + "' must be one of " + names;
+    };
+    auto first = [](std::initializer_list<std::string> errors) {
+        for (const auto& e : errors)
+            if (!e.empty())
+                return e;
+        return std::string();
+    };
+    const auto method = [&] { return text("method", false, {"post", "postmessage", "feed"}); };
+    constexpr double kCoord = 32767;
+    if (tool == "wait")
+        return number("ms", true, 0, 10000);
+    if (tool == "key")
+    {
+        std::string e = first({text("key", true, {}), text("action", false, {"press", "down", "up"}), method()});
+        if (e.empty() && !input::valid_key(config::key_for(a["key"].get<std::string>())))
+            e = unknown_key(a["key"].get<std::string>());
+        return e;
+    }
+    if (tool == "type")
+        return first({text("text", true, {}), method()});
+    if (tool == "move")
+        return first({number("x", true, -kCoord, kCoord), number("y", true, -kCoord, kCoord), method()});
+    if (tool == "look")
+        return first({number("dx", true, -kCoord, kCoord), number("dy", true, -kCoord, kCoord)});
+    if (tool == "scroll")
+        return first({number("amount", true, -kCoord, kCoord), method()});
+    if (tool == "click")
+        return first({text("button", false, {"left", "right", "middle"}), text("action", false, {"click", "down", "up"}),
+                      method()});
+    return "has unknown tool '" + tool + "' (key, type, click, move, look, scroll or wait)";
+}
+
 Json object_schema(Json properties = Json::object(), Json required = Json::array())
 {
     Json schema{{"type", "object"}, {"properties", std::move(properties)}};
@@ -226,9 +317,29 @@ void run_action(const std::string& tool, const Json& a)
     }
 }
 
-void register_tools(fastmcpp::tools::ToolManager& tm)
+void register_tools(fastmcpp::tools::ToolManager& manager)
 {
     using fastmcpp::tools::Tool;
+    // Every tool goes through here. While config.json is unreadable, only the tools that report
+    // the problem run (see config::error()).
+    struct Registrar
+    {
+        fastmcpp::tools::ToolManager& manager;
+        void register_tool(const Tool& tool) const
+        {
+            const std::string name = tool.name();
+            if (name == "ping" || name == "state")
+            {
+                manager.register_tool(tool);
+                return;
+            }
+            manager.register_tool(Tool{name, tool.input_schema(), tool.output_schema(), [tool](const Json& args) {
+                                           if (!config::error().empty())
+                                               return error_result(config::error());
+                                           return tool.invoke(args, false);
+                                       }});
+        }
+    } tm{manager};
     auto str = Json{{"type", "string"}};
     auto num = Json{{"type", "number"}};
 
@@ -254,6 +365,15 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
                                      {"foreground", GetForegroundWindow() == hwnd},
                                      {"minimized", IsIconic(hwnd) != 0},
                                      {"feed_ready", input::feed_ready()}};
+                              if (!config::error().empty())
+                                  s["config_error"] = config::error();
+                              if (!config::warnings().empty())
+                                  s["config_warnings"] = config::warnings();
+                              {
+                                  std::lock_guard<std::mutex> lock(g_input_mutex);
+                                  if (!g_input_error.empty())
+                                      s["last_input_error"] = g_input_error;
+                              }
                               return text_result(s.dump());
                           }});
 
@@ -410,10 +530,11 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
         Json(),
         [](const Json& args) -> Json {
             Json actions = args.value("actions", Json::array());
-            for (const auto& a : actions)
-                if (a.value("tool", std::string()) == "key" &&
-                    !input::valid_key(config::key_for(a.value("key", std::string()))))
-                    return error_result(unknown_key(a.value("key", std::string())) + "; nothing in the batch ran");
+            if (!actions.is_array() || actions.empty())
+                return error_result("'actions' must be a non-empty array");
+            for (std::size_t i = 0; i < actions.size(); ++i)
+                if (std::string e = check_action(actions[i]); !e.empty())
+                    return error_result("actions[" + std::to_string(i) + "] " + e + "; nothing in the batch ran");
             return enqueue_input([actions] {
                 for (const auto& a : actions)
                     run_action(a.value("tool", std::string()), a);
@@ -423,7 +544,9 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
     tm.register_tool(Tool{"wait", object_schema({{"ms", num}}, Json::array({"ms"})), Json(),
                           [](const Json& args) -> Json {
                               int ms = args.value("ms", 0);
-                              if (ms > 0 && ms <= 10000)
+                              if (ms < 0 || ms > 10000)
+                                  return error_result("ms must be between 0 and 10000");
+                              if (ms > 0)
                                   std::this_thread::sleep_for(std::chrono::milliseconds(ms));
                               return text_result("ok");
                           }});
@@ -591,7 +714,7 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
     auto boolean_prop = Json{{"type", "boolean"}};
     auto dir_prop = Json{{"type", "string"}, {"enum", Json::array({"in", "out"})}};
     Json filter_props{{"name", str},   {"id", str},     {"dir", dir_prop}, {"failed", boolean_prop},
-                      {"unread", boolean_prop}, {"from", num}, {"to", num}};
+                      {"unread", boolean_prop}, {"from", num}, {"to", num}, {"reveal_secrets", boolean_prop}};
 
     tm.register_tool(Tool{"options_get",
                           object_schema({{"filter", str},
@@ -644,18 +767,20 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
     tm.register_tool(Tool{"packet_find", object_schema(find_props), Json(), [packet_json, flags_of](const Json& args) {
                               return packet_json(packets::run(
                                   "find", flags_of(args, {"name", "id", "dir", "failed", "unread", "from", "to",
-                                                          "last", "limit", "fields", "max_json"})));
+                                                          "last", "limit", "fields", "max_json", "reveal_secrets"})));
                           }});
 
     tm.register_tool(Tool{"packet_get",
-                          object_schema({{"number", num}, {"max_hex", num}, {"client_fields", boolean_prop}},
+                          object_schema({{"number", num}, {"max_hex", num}, {"client_fields", boolean_prop},
+                                         {"reveal_secrets", boolean_prop}},
                                         Json::array({"number"})),
                           Json(), [packet_json, flags_of](const Json& args) {
-                              auto flags = flags_of(args, {"max_hex"});
+                              auto flags = flags_of(args, {"max_hex", "reveal_secrets"});
                               const Json number = args.value("number", Json(0));
                               flags.emplace_back("n", number.dump());
                               packets::Result r = packets::run("get", flags);
-                              if (r.ok && args.value("client_fields", true) && number.is_number_unsigned())
+                              if (r.ok && args.value("client_fields", true) && number.is_number_unsigned() &&
+                                  r.text.find("fields_redacted") == std::string::npos)
                                   r.text += "\n" + packets::client_fields(number.get<unsigned long long>());
                               return packet_json(r);
                           }});
@@ -664,7 +789,7 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
     wait_props.update(Json{{"after", num}, {"timeout_ms", num}, {"max_json", num}});
     tm.register_tool(Tool{"packet_wait", object_schema(wait_props), Json(), [packet_json, flags_of](const Json& args) {
                               auto flags = flags_of(args, {"name", "id", "dir", "failed", "unread", "after",
-                                                           "max_json"});
+                                                           "max_json", "reveal_secrets"});
                               flags.emplace_back("timeout-ms",
                                                  std::to_string(std::clamp(args.value("timeout_ms", 10000), 0, 30000)));
                               return packet_json(packets::run("wait", flags));
@@ -683,7 +808,7 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
                                   return packet_json(packets::session_start(session));
                               return packet_json(packets::session_stop(
                                   session, flags_of(args, {"name", "id", "dir", "failed", "unread", "limit",
-                                                           "fields", "max_json"})));
+                                                           "fields", "max_json", "reveal_secrets"})));
                           }});
 
     tm.register_tool(Tool{"packet_failures", object_schema(), Json(),
@@ -890,12 +1015,15 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                         "'9,0x0b'), 'dir' (in/out), 'failed' (client failed to decode), 'unread' (client left "
                         "bytes unread), 'from'/'to' packet numbers. 'last' N shows only the newest N matches; "
                         "'limit' (default 50); 'fields' (default true); 'max_json' chars per packet (default "
-                        "800, 0 for all)."},
+                        "800, 0 for all). Login, SubClientLogin and ServerToClientHandshake carry identity "
+                        "tokens, so their fields are hidden unless 'reveal_secrets' is true."},
         {"packet_get", "One packet in full: gophertunnel fields as indented JSON, the client's error with call "
                        "stack when it failed to decode, a hex dump of the body without the varuint header "
                        "('max_hex' bytes, default 2048, 0 for all), and with 'client_fields' (default true) the "
                        "fields as the client itself decodes them through its reflection data (release 1.26.70 "
-                       "only; registry-dependent packets need packet_eager_fields in config.json)."},
+                       "only; registry-dependent packets need packet_eager_fields in config.json). Packets with "
+                       "identity tokens (Login, SubClientLogin, ServerToClientHandshake) show only their header "
+                       "unless 'reveal_secrets' is true; do not reveal them in a shared transcript."},
         {"packet_wait", "Wait until a packet matching the filters (as in packet_find) is captured after packet "
                         "'after' (default: the newest when the call starts) and return it. 'timeout_ms' default "
                         "10000, max 30000; on timeout the error says which number to pass as 'after' to keep "
@@ -993,7 +1121,7 @@ std::unordered_map<std::string, std::string> tool_descriptions()
         {"scroll", "Scroll the mouse wheel (positive up). Works for scrollable menus only; the "
                    "in-world hotbar does not respond, because the game reads the wheel via GameInput "
                    "which ignores injected scroll. Use number keys for hotbar slots."},
-        {"wait", "Sleep for a number of milliseconds (max 10000)."},
+        {"wait", "Sleep for 'ms' milliseconds (0-10000; other values are an error)."},
         {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
                      "running game; prefer main_menu, open_play_screen, add_server and connect_server."},
         {"add_server", "Add an external server to the Servers tab list. 'port' defaults to 19132. The default "
@@ -1011,7 +1139,9 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                   "{\"tool\":\"key|type|click|move|look|scroll|wait\", ...}. Example (fly): [{\"tool\":"
                   "\"key\",\"key\":\"jump\",\"action\":\"down\"},{\"tool\":\"wait\",\"ms\":30},{\"tool\""
                   ":\"key\",\"key\":\"jump\",\"action\":\"up\"},{\"tool\":\"wait\",\"ms\":120},{\"tool\":"
-                  "\"key\",\"key\":\"jump\",\"action\":\"down\"}]. Returns ok once queued."},
+                  "\"key\",\"key\":\"jump\",\"action\":\"down\"}]. Every action is checked before any runs "
+                  "(unknown tool, missing or mistyped field, 'ms' outside 0-10000); the error names the action "
+                  "index. Returns ok once queued."},
     };
 }
 
@@ -1037,8 +1167,13 @@ DWORD WINAPI start_server(LPVOID)
 
     auto* server = new fastmcpp::server::StreamableHttpServerWrapper(
         handler, "127.0.0.1", config::port(), "/mcp", config::auth_token());
+    // Refuse requests whose Host is not a loopback name and cross-site browser requests, so a web
+    // page cannot reach the tools through DNS rebinding.
+    fastmcpp::server::HostOriginGuardOptions guard;
+    guard.mode = fastmcpp::server::HostOriginProtectionMode::Strict;
+    server->set_host_origin_guard(guard);
     if (!server->start())
-        OutputDebugStringA("bedrock-mcp: failed to start HTTP server\n");
+        config::log("failed to start the HTTP server on 127.0.0.1:" + std::to_string(config::port()));
     return 0;
 }
 

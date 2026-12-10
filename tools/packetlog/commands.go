@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"reflect"
 	"sort"
 	"strconv"
@@ -87,6 +88,7 @@ type printer struct {
 	dec     *decoder
 	fields  bool
 	maxJSON int
+	reveal  bool
 	primed  bool
 }
 
@@ -122,6 +124,9 @@ func (p *printer) line(e entry) string {
 	}
 	if e.hasError() && readErr == nil {
 		out += " reason=" + reasonOf(b.Error)
+	}
+	if p.fields && readErr == nil && secret(e.ID) && !p.reveal {
+		return out + " " + redactedNote
 	}
 	if p.fields && readErr == nil {
 		p.prime()
@@ -232,7 +237,7 @@ func runFind(c *capture, f filter, last, limit int, p *printer) error {
 	return nil
 }
 
-func runGet(c *capture, number uint64, maxHex int) error {
+func runGet(w io.Writer, c *capture, number uint64, maxHex int, reveal bool) error {
 	var found *entry
 	_ = c.entries(number, number, func(e entry) bool { found = &e; return false })
 	if found == nil {
@@ -243,33 +248,41 @@ func runGet(c *capture, number uint64, maxHex int) error {
 	if err != nil {
 		return err
 	}
-	p := &printer{cap: c, dec: newDecoder()}
+	p := &printer{cap: c, dec: newDecoder(), reveal: reveal}
 	p.prime()
-	fmt.Println(p.line(e))
+	fmt.Fprintln(w, p.line(e))
+	if secret(e.ID) && !reveal {
+		fmt.Fprintf(w, "%s: fields, client fields and bytes are hidden because this packet carries identity tokens; pass reveal_secrets to show them\n", nameOf(e))
+		if b.Error != nil {
+			data, _ := json.MarshalIndent(b.Error, "", "  ")
+			fmt.Fprintf(w, "client error:\n%s\n", data)
+		}
+		return nil
+	}
 	pk := p.dec.decode(e.ID, b.Body, e.outbound())
 	if pk.Packet != nil && pk.Err == nil {
 		data, _ := json.MarshalIndent(pk.Packet, "", "  ")
-		fmt.Printf("fields (gophertunnel %s):\n%s\n", pk.Name, data)
+		fmt.Fprintf(w, "fields (gophertunnel %s):\n%s\n", pk.Name, data)
 	} else {
-		fmt.Printf("gophertunnel could not decode it: %v\n", pk.Err)
+		fmt.Fprintf(w, "gophertunnel could not decode it: %v\n", pk.Err)
 	}
 	if pk.Remaining > 0 {
-		fmt.Printf("gophertunnel left %d bytes unread\n", pk.Remaining)
+		fmt.Fprintf(w, "gophertunnel left %d bytes unread\n", pk.Remaining)
 	}
 	if b.Error != nil {
 		data, _ := json.MarshalIndent(b.Error, "", "  ")
-		fmt.Printf("client error:\n%s\n", data)
+		fmt.Fprintf(w, "client error:\n%s\n", data)
 	}
 	if b.Fields != nil {
 		data, _ := json.MarshalIndent(b.Fields, "", "  ")
-		fmt.Printf("client fields (reflection, decoded on arrival):\n%s\n", data)
+		fmt.Fprintf(w, "client fields (reflection, decoded on arrival):\n%s\n", data)
 	}
 	body := b.Body
 	suffix := ""
 	if maxHex > 0 && len(body) > maxHex {
 		body, suffix = body[:maxHex], fmt.Sprintf("\n... %d more bytes", len(b.Body)-maxHex)
 	}
-	fmt.Printf("body (%d bytes, without the varuint header):\n%s%s\n", len(b.Body), hex.Dump(body), suffix)
+	fmt.Fprintf(w, "body (%d bytes, without the varuint header):\n%s%s\n", len(b.Body), hex.Dump(body), suffix)
 	return nil
 }
 

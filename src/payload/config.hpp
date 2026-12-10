@@ -9,6 +9,16 @@ namespace config {
 // Load config.json from home_dir(), writing defaults if it is absent.
 void load();
 
+// Non-empty when config.json exists but could not be parsed. The server then refuses every
+// tool except ping and state, because running on defaults would drop auth_token.
+const std::string& error();
+
+// Keys load() ignored or replaced with their default (wrong type, out of range).
+const std::vector<std::string>& warnings();
+
+// Append a line to %LOCALAPPDATA%\BedrockMCP\payload.log (and the debugger output).
+void log(const std::string& line);
+
 // The folder the DLL was injected from (config.json, the injector, packetlog.exe). The injector
 // loads a copy of the DLL from %LOCALAPPDATA%\BedrockMCP\bin and names this folder in
 // "<copy>.home"; without that file it is the DLL's own folder.

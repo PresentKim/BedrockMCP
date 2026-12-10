@@ -22,6 +22,22 @@ type decoded struct {
 	Remaining int
 }
 
+// Packets that carry identity tokens: Login and SubClientLogin hold the Xbox Live JWT chain and
+// signed client data, ServerToClientHandshake the server's token. Their fields, bytes and client
+// fields are hidden unless -reveal-secrets is passed, so a tool result does not carry them into
+// an agent's transcript.
+var secretIDs = map[int16]bool{
+	packet.IDLogin:                   true,
+	packet.IDSubClientLogin:          true,
+	packet.IDServerToClientHandshake: true,
+}
+
+func secret(id int16) bool {
+	return secretIDs[id]
+}
+
+const redactedNote = "fields_redacted (identity tokens; pass reveal_secrets to show them)"
+
 func newDecoder() *decoder {
 	return &decoder{fromClient: packet.NewClientPool(), fromServer: packet.NewServerPool()}
 }
