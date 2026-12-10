@@ -1,14 +1,13 @@
 #pragma once
 
+#include "result.hpp"
+
 #include <string>
 
 // Game options: the saved options.txt, and the live OptionRegistry inside the game.
 namespace options {
 
-struct Result {
-    bool ok = false;
-    std::string text;
-};
+using Result = bedrock::Result;
 
 // Hook OptionRegistry::get in the background to capture the live registries (exact build only).
 void init();

@@ -58,6 +58,25 @@ If `auth_token` is set in `config.json`, pass it as a Bearer header:
 }
 ```
 
+### Configuration
+
+`config.json` sits next to the DLL and injector (the folder the injector loaded the DLL from). Every key is optional.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `port` / `preview_port` | 18080 / 18082 | Port of the MCP endpoint in release / Preview |
+| `auth_token` | `""` | Require `Authorization: Bearer <token>` |
+| `input_mode` | `feed` | Default delivery for mouse input: `feed` or `postmessage` |
+| `feed_signature` / `preview_feed_signature` | built in | Byte pattern of `MouseDevice::feed`; the built-in patterns are tried after it |
+| `keybind_overrides` | `{}` | Action to key name, e.g. `{"jump": "space"}`; otherwise keybinds come from `options.txt` (re-read when it changes) |
+| `options_path` | newest `options.txt` | The game's `options.txt` |
+| `ui_auto_reload` | `true` | Reload JSON UI when a watched `ui/*.json` changes |
+| `ui_watch_dirs` | the game's `Users` folder | Folders watched for `ui_auto_reload` |
+| `packet_capture` | `true` | Record every packet the game reads or writes |
+| `packet_eager_fields` | `false` | Decode registry-dependent packets with the client's reflection as they arrive |
+
+A value of the wrong type keeps its default and shows under `config_warnings` in `state` and `health`. `docs/tools.md` lists every tool and its arguments; regenerate it with `node tools/gen_tools_doc.mjs` while the game runs.
+
 ### Always-on relay
 
 `tools/relay.mjs` (Node 18+) keeps an MCP endpoint up at `127.0.0.1:18081/mcp` whether or not the game is running. It launches Minecraft when a tool is called while the game is closed, injects the payload whenever a new game process appears, and forwards tool calls once the payload answers. Until then, a call waits up to 20 seconds and returns an error that says what is happening and when to call again. It also adds a `game_status` tool, which shows the payload's `health` once it answers. Set `BEDROCK_RELAY_AUTOLAUNCH=0` to stop tool calls from starting the game; `game_status` with `launch: true` starts it.

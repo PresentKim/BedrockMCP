@@ -191,6 +191,7 @@ int wmain(int argc, wchar_t** argv)
 {
     std::wstring family_prefix;
     bool find_only = false;
+    bool find_all = false;
     bool no_copy = false;
     fs::path dll;
     for (int i = 1; i < argc; ++i)
@@ -198,6 +199,8 @@ int wmain(int argc, wchar_t** argv)
         const std::wstring arg = argv[i];
         if (arg == L"--find")
             find_only = true;
+        else if (arg == L"--find-all")
+            find_all = true;
         else if (arg == L"--no-copy")
             no_copy = true;
         else if (arg == L"--edition" && i + 1 < argc)
@@ -217,6 +220,13 @@ int wmain(int argc, wchar_t** argv)
             dll = fs::absolute(arg);
     }
 
+    if (find_all)
+    {
+        // One snapshot for both editions, for the relay's poll: "release <pid>" and "preview <pid>".
+        std::wcout << L"release " << find_process(kGameExe, kReleaseFamily) << L"\npreview "
+                   << find_process(kGameExe, kPreviewFamily) << L"\n";
+        return 0;
+    }
     DWORD pid = find_process(kGameExe, family_prefix);
     if (find_only)
     {

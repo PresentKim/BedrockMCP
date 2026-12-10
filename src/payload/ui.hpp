@@ -1,5 +1,7 @@
 #pragma once
 
+#include "result.hpp"
+
 #include <functional>
 #include <string>
 
@@ -9,10 +11,7 @@
 // diagnostics, the active screen's control tree and the F3/F5 overlay.
 namespace ui {
 
-struct Result {
-    bool ok = false;
-    std::string text;
-};
+using Result = bedrock::Result;
 
 // Install the Conduit hooks in the background (retried until the game has
 // decrypted the code they patch), start the Ctrl+R reload hotkey, and watch

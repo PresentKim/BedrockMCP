@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -52,6 +53,9 @@ struct Api {
     MemberFn isolate_exit;
     MemberFn context_enter;
     MemberFn context_exit;
+    // Optional: stop a script that runs too long (see run_script).
+    MemberFn terminate_execution;
+    MemberFn cancel_terminate_execution;
 };
 
 using builds::kCohtml;
@@ -94,7 +98,10 @@ bool resolve_api(HMODULE v8)
            resolve(v8, "?Enter@Isolate@v8@@QEAAXXZ", g_api.isolate_enter) &&
            resolve(v8, "?Exit@Isolate@v8@@QEAAXXZ", g_api.isolate_exit) &&
            resolve(v8, "?Enter@Context@v8@@QEAAXXZ", g_api.context_enter) &&
-           resolve(v8, "?Exit@Context@v8@@QEAAXXZ", g_api.context_exit);
+           resolve(v8, "?Exit@Context@v8@@QEAAXXZ", g_api.context_exit) &&
+           ((resolve(v8, "?TerminateExecution@Isolate@v8@@QEAAXXZ", g_api.terminate_execution) &&
+             resolve(v8, "?CancelTerminateExecution@Isolate@v8@@QEAAXXZ", g_api.cancel_terminate_execution)) ||
+            true);
 }
 
 std::string check_cohtml(std::uint8_t* cohtml)
@@ -175,8 +182,29 @@ void* context_slot(std::uintptr_t view)
     return nullptr;
 }
 
+// A script runs on the game's UI thread, so one that never returns (an endless loop in ore_eval)
+// would freeze the game. A watchdog thread terminates it after this long.
+constexpr auto kScriptTimeout = std::chrono::seconds(5);
+
 std::string run_script(void* isolate, Local context, const std::string& source)
 {
+    struct Watchdog
+    {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool done = false;
+        bool fired = false;
+    } dog;
+    std::thread watchdog;
+    if (g_api.terminate_execution && g_api.cancel_terminate_execution)
+        watchdog = std::thread([&dog, isolate] {
+            std::unique_lock lock(dog.mutex);
+            if (!dog.cv.wait_for(lock, kScriptTimeout, [&] { return dog.done; }))
+            {
+                dog.fired = true;
+                g_api.terminate_execution(isolate);
+            }
+        });
     alignas(16) unsigned char scope[128] = {};
     alignas(16) unsigned char try_catch[256] = {};
     g_api.handle_scope(scope, isolate);
@@ -195,6 +223,23 @@ std::string run_script(void* isolate, Local context, const std::string& source)
         if (const char* chars = *reinterpret_cast<const char* const*>(utf8))
             text = chars;
         g_api.utf8_end(utf8);
+    }
+    if (watchdog.joinable())
+    {
+        {
+            std::lock_guard lock(dog.mutex);
+            dog.done = true;
+        }
+        dog.cv.notify_one();
+        watchdog.join();
+        if (dog.fired)
+        {
+            // Clear the termination so it cannot hit the game's own next script.
+            g_api.cancel_terminate_execution(isolate);
+            text = Json{{"view", "timeout"},
+                        {"error", "the script ran longer than 5 seconds and was stopped"}}
+                       .dump();
+        }
     }
     g_api.try_catch_end(try_catch);
     g_api.handle_scope_end(scope);

@@ -28,6 +28,7 @@ const STARTUP_GRACE_MS = 8000;
 const LAUNCH_TIMEOUT_MS = 120000;
 const CALL_WAIT_MS = 20000;
 const POLL_MS = 2000;
+const IDLE_POLL_MS = 5000;
 
 const dataDir = join(process.env.LOCALAPPDATA ?? here, 'BedrockMCP');
 mkdirSync(dataDir, { recursive: true });
@@ -110,9 +111,24 @@ function runInjector(args) {
   });
 }
 
-async function findGamePid(edition) {
-  const result = await runInjector(['--find', '--edition', edition]);
-  return result.code === 0 ? Number(result.output) || 0 : 0;
+// Both editions' pids from one injector run ("release <pid>" and "preview <pid>"). An older
+// injector without --find-all prints usage or fails; fall back to one --find per edition.
+async function findGamePids() {
+  const result = await runInjector(['--find-all']);
+  const pids = Object.fromEntries(Object.keys(EDITIONS).map((edition) => [edition, 0]));
+  const lines = result.code === 0 ? result.output.split(/\r?\n/) : [];
+  if (lines.some((line) => /^(release|preview) \d+$/.test(line.trim()))) {
+    for (const line of lines) {
+      const [edition, pid] = line.trim().split(' ');
+      if (edition in pids) pids[edition] = Number(pid) || 0;
+    }
+    return pids;
+  }
+  for (const edition of Object.keys(EDITIONS)) {
+    const one = await runInjector(['--find', '--edition', edition]);
+    pids[edition] = one.code === 0 ? Number(one.output) || 0 : 0;
+  }
+  return pids;
 }
 
 function launchGame(edition) {
@@ -142,6 +158,12 @@ async function upstreamPost(edition, body, timeoutMs) {
 
 async function upstreamInitialize(edition) {
   const state = states[edition];
+  if (state.upstreamSession) {
+    // End the old session so the payload does not keep one per reconnect.
+    const headers = { 'Mcp-Session-Id': state.upstreamSession };
+    if (UPSTREAM_TOKEN) headers.Authorization = `Bearer ${UPSTREAM_TOKEN}`;
+    await fetch(EDITIONS[edition].upstream, { method: 'DELETE', headers, signal: AbortSignal.timeout(2000) }).catch(() => {});
+  }
   state.upstreamSession = '';
   const response = await upstreamPost(edition, {
     jsonrpc: '2.0', id: 'relay-init', method: 'initialize',
@@ -168,14 +190,17 @@ async function refreshTools(edition) {
   const reply = await upstreamRequest(edition, 'tools/list', {}, 10000);
   const tools = reply.result?.tools;
   if (!Array.isArray(tools) || tools.length === 0) return;
+  const names = (list) => list.map((t) => t.name).sort().join(',');
+  // The relay answers plain JSON (no stream), so it cannot push tools/list_changed; a client sees
+  // a new payload's tools on its next tools/list.
+  if (cachedTools.length && names(cachedTools) !== names(tools)) log(`tool list changed (${tools.length} tools); clients see it on their next tools/list`);
   cachedTools = tools;
   writeFileSync(toolsFile, JSON.stringify(tools, null, 2));
 }
 
-async function tick(edition) {
+async function tick(edition, pid) {
   const state = states[edition];
   const name = EDITIONS[edition].name;
-  const pid = await findGamePid(edition);
   if (!pid) {
     if (state.pid) log(`${name} exited (pid ${state.pid})`);
     Object.assign(state, { pid: 0, firstSeen: 0, injectedPid: 0, attempts: 0, upstreamOk: false, upstreamSession: '' });
@@ -218,14 +243,22 @@ async function tick(edition) {
 
 async function loop() {
   for (;;) {
+    let pids = {};
+    try {
+      pids = await findGamePids();
+    } catch (err) {
+      log(`finding the game failed: ${err.stack ?? err}`);
+    }
     for (const edition of Object.keys(EDITIONS)) {
       try {
-        await tick(edition);
+        await tick(edition, pids[edition] ?? 0);
       } catch (err) {
         log(`tick failed for ${edition}: ${err.stack ?? err}`);
       }
     }
-    await new Promise((r) => setTimeout(r, POLL_MS));
+    // Poll quickly while something is starting; slower once every edition is ready or stopped.
+    const settled = Object.values(states).every((state) => state.phase === 'ready' || state.phase === 'stopped');
+    await new Promise((r) => setTimeout(r, settled ? IDLE_POLL_MS : POLL_MS));
   }
 }
 

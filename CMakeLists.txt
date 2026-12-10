@@ -91,6 +91,8 @@ add_library(bedrock_mcp SHARED
     src/payload/chat.cpp
     src/payload/oreui.cpp
     src/payload/builds.cpp
+    src/payload/tool_descriptions.cpp
+    src/payload/tool_args.cpp
 )
 target_link_libraries(bedrock_mcp PRIVATE
     conduit
@@ -119,3 +121,13 @@ target_compile_definitions(bedrock_mcp PRIVATE BEDROCK_MCP_VERSION="${BEDROCK_MC
 
 add_executable(bedrock_mcp_injector src/injector/main.cpp)
 target_link_libraries(bedrock_mcp_injector PRIVATE advapi32)
+
+# Unit tests for the parts that need no game (argument checks, schemas, quoting).
+option(BEDROCK_MCP_TESTS "Build the unit tests" ON)
+if(BEDROCK_MCP_TESTS)
+    enable_testing()
+    add_executable(bedrock_mcp_tests tests/tool_args_test.cpp src/payload/tool_args.cpp)
+    target_include_directories(bedrock_mcp_tests PRIVATE src/payload)
+    target_link_libraries(bedrock_mcp_tests PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME tool_args COMMAND bedrock_mcp_tests)
+endif()

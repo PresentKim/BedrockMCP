@@ -9,6 +9,7 @@
 #include <string>
 
 #include "config.hpp"
+#include "tool_args.hpp"
 #include "spyglass/capture.h"
 
 namespace packets {
@@ -51,17 +52,6 @@ std::string narrow(const std::wstring& s)
     return out;
 }
 
-std::wstring quote(const std::wstring& arg)
-{
-    std::wstring out = L"\"";
-    for (wchar_t c : arg)
-    {
-        if (c == L'"')
-            out += L'\\';
-        out += c;
-    }
-    return out + L"\"";
-}
 
 std::string describe(const spyglass::Status& s)
 {
@@ -128,10 +118,10 @@ Result run(const std::string& command, const std::vector<std::pair<std::string, 
                            (status.errors.empty() ? std::string("set packet_capture to true in config.json and "
                                                                 "restart the game")
                                                   : status.errors.back())};
-    std::wstring line = quote(exe.wstring()) + L" " + widen(command) + L" " +
-                        quote(L"-capture=" + status.path.wstring());
+    std::wstring line = tool_args::quote_arg(exe.wstring()) + L" " + widen(command) + L" " +
+                        tool_args::quote_arg(L"-capture=" + status.path.wstring());
     for (const auto& [flag, value] : flags)
-        line += L" " + quote(L"-" + widen(flag) + L"=" + widen(value));
+        line += L" " + tool_args::quote_arg(L"-" + widen(flag) + L"=" + widen(value));
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE read = nullptr, write = nullptr;
     if (!CreatePipe(&read, &write, &sa, 0))
@@ -171,18 +161,14 @@ Result run(const std::string& command, const std::vector<std::pair<std::string, 
 
 Result session_start(const std::string& name)
 {
-    Result count = run("count", {});
-    if (!count.ok)
-        return count;
-    unsigned long long mark = 0;
-    try
-    {
-        mark = std::stoull(count.text);
-    }
-    catch (const std::exception&)
-    {
-        return {false, "unexpected packet count: " + count.text};
-    }
+    // The capture counts its own packets; no need to start packetlog for the number.
+    const spyglass::Status status = spyglass::status();
+    if (status.path.empty())
+        return {false, "no packet capture: " +
+                           (status.errors.empty() ? std::string("set packet_capture to true in config.json and "
+                                                                "restart the game")
+                                                  : status.errors.back())};
+    const unsigned long long mark = status.written; // packet numbers count written packets
     std::lock_guard lock(g_sessions_mutex);
     g_sessions[name] = mark;
     return {true, "session '" + name + "' started after packet #" + std::to_string(mark)};
@@ -199,14 +185,12 @@ Result session_stop(const std::string& name, std::vector<std::pair<std::string, 
         mark = it->second;
         g_sessions.erase(it);
     }
-    Result count = run("count", {});
-    if (!count.ok)
-        return count;
+    const std::string last = std::to_string(spyglass::status().written);
     flags.emplace_back("from", std::to_string(mark + 1));
-    flags.emplace_back("to", count.text);
+    flags.emplace_back("to", last);
     Result found = run("find", flags);
-    found.text = "session '" + name + "' covered packets #" + std::to_string(mark + 1) + " to #" + count.text +
-                 "\n" + found.text;
+    found.text = "session '" + name + "' covered packets #" + std::to_string(mark + 1) + " to #" + last + "\n" +
+                 found.text;
     return found;
 }
 

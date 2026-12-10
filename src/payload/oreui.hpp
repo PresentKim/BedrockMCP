@@ -1,5 +1,7 @@
 #pragma once
 
+#include "result.hpp"
+
 #include <string>
 
 // Ore UI (Coherent Gameface) access through the V8 embedder API that v8.dll exports. Each view's
@@ -7,10 +9,7 @@
 // context from the game's UI thread, which is the thread cohtml runs JS on.
 namespace oreui {
 
-struct Result {
-    bool ok = false;
-    std::string text;
-};
+using Result = bedrock::Result;
 
 void init();
 
