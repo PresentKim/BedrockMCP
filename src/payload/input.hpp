@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace input {
 
@@ -19,7 +20,7 @@ Method default_method();
 
 // Start the Feed backend: locate and hook MouseDevice::feed using the given
 // signature (retried in the background).
-void init_feed(const char* signature);
+void init_feed(const std::vector<std::string>& signatures);
 
 // True when `name` is a key name send_key understands.
 bool valid_key(const std::string& name);

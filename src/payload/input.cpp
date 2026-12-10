@@ -251,9 +251,9 @@ Method default_method()
     return g_default_method.load();
 }
 
-void init_feed(const char* signature)
+void init_feed(const std::vector<std::string>& signatures)
 {
-    feed::init(signature);
+    feed::init(signatures);
 }
 
 bool valid_key(const std::string& name)

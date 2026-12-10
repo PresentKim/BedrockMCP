@@ -72,6 +72,21 @@ constexpr Layout k1267026{0x2efdf00,
                           0x238,
                           0x268};
 
+// Release 1.26.70.3 keeps the Preview 1.26.70.26 registry layout; only get moved.
+constexpr Layout k126703{0x2a65c70,
+                         {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd6, 0x44, 0x89, 0xc2, 0xe8, 0xb0, 0xfd, 0xff, 0xff},
+                         0x20,
+                         0x345,
+                         0x1a70,
+                         0xa8,
+                         0x120,
+                         0x8,
+                         0x20,
+                         0x188,
+                         0x1d4,
+                         0x238,
+                         0x268};
+
 enum OptionType { Bool = 0, InputModeBool = 1, Float = 2, InputModeFloat = 3, String = 4, Int = 5, Enum = 6,
                   StringList = 8 };
 
@@ -253,14 +268,17 @@ void install_loop()
     try
     {
         const auto build = conduit::minecraft::requireRunningCompatibility().build;
-        layout = build == "1.26.65.1" ? &k126651 : build == "1.26.70.26" ? &k1267026 : nullptr;
+        layout = build == "1.26.65.1"    ? &k126651
+                 : build == "1.26.70.26" ? &k1267026
+                 : build == "1.26.70.3"  ? &k126703
+                                         : nullptr;
     }
     catch (const std::exception&)
     {
     }
     if (!layout)
     {
-        g_status = "unsupported game build; live options exist only for 1.26.65.1 and 1.26.70.26";
+        g_status = "unsupported game build; live options exist only for 1.26.65.1, 1.26.70.3 and 1.26.70.26";
         return;
     }
     const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));

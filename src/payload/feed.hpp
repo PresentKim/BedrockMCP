@@ -2,12 +2,16 @@
 
 // Direct injection into Minecraft's internal mouse pipeline by calling
 // MouseDevice::feed below GameInput. Works without window focus.
+#include <string>
+#include <vector>
+
 namespace feed {
 
-// Start locating MouseDevice::feed using the given byte pattern (retried in the
-// background until the game decrypts it) and hook it to capture the MouseDevice
-// instance. The game lazily decrypts the function, so this returns immediately.
-void init(const char* signature);
+// Start locating MouseDevice::feed using the given byte patterns, tried in order
+// (retried in the background until the game decrypts it), and hook it to capture
+// the MouseDevice instance. The game lazily decrypts the function, so this
+// returns immediately.
+void init(const std::vector<std::string>& signatures);
 
 // True once the MouseDevice instance is known (captured from a real call or a
 // validated fallback), so injection can proceed.

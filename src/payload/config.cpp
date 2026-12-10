@@ -5,6 +5,7 @@
 #include <appmodel.h>
 #include <shlobj.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -25,16 +26,19 @@ int g_port = 18080;
 std::string g_auth_token;
 std::string g_input_mode = "feed";
 
-// MouseDevice::feed prologue signature (unique on 1.26.40-26.52).
-const char* kDefaultFeedSig =
-    "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48 44 89 CF 44 89 C3 89 D5 "
-    "48 89 CE 44 0F B7 A4 24 C0 00 00 00 44 0F B7 AC 24 B8 00 00 00 44 0F B7 "
-    "BC 24 B0 00 00 00 0F B6 84 24 C8 00 00 00";
-// Preview 1.26.70.26, which reads one more stack argument.
-const char* kDefaultPreviewFeedSig =
+// MouseDevice::feed prologue signature from 1.26.70 (release 1.26.70.3 and Preview
+// 1.26.70.26), which reads one more stack argument than the builds before it.
+const char* kFeedSig12670 =
     "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48 44 89 CF 44 89 C3 89 D5 "
     "48 89 CE 44 8B B4 24 C8 00 00 00 44 0F B7 A4 24 C0 00 00 00 44 0F B7 AC "
     "24 B8 00 00 00 44 0F B7 84 24 B0 00 00 00 0F B6 84 24 D0 00 00 00";
+// MouseDevice::feed prologue signature of 1.26.40 to 1.26.65.
+const char* kFeedSig12640 =
+    "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48 44 89 CF 44 89 C3 89 D5 "
+    "48 89 CE 44 0F B7 A4 24 C0 00 00 00 44 0F B7 AC 24 B8 00 00 00 44 0F B7 "
+    "BC 24 B0 00 00 00 0F B6 84 24 C8 00 00 00";
+const char* kDefaultFeedSig = kFeedSig12670;
+const char* kDefaultPreviewFeedSig = kFeedSig12670;
 std::string g_feed_signature = kDefaultFeedSig;
 bool g_ui_auto_reload = true;
 bool g_spyglass_start_hidden = true;
@@ -236,9 +240,15 @@ std::string input_mode()
     return g_input_mode;
 }
 
-std::string feed_signature()
+std::vector<std::string> feed_signatures()
 {
-    return g_feed_signature;
+    // A config.json written by an older build keeps the old default, so the built-in
+    // patterns follow the configured one and a game update needs no config edit.
+    std::vector<std::string> signatures{g_feed_signature};
+    for (const char* builtin : {kFeedSig12670, kFeedSig12640})
+        if (std::find(signatures.begin(), signatures.end(), builtin) == signatures.end())
+            signatures.push_back(builtin);
+    return signatures;
 }
 
 bool ui_auto_reload()

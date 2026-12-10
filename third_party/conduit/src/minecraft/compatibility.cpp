@@ -4,6 +4,7 @@
 #include "minecraft/versions/bedrock_1_26_63_1.hpp"
 #include "minecraft/versions/bedrock_1_26_65_1.hpp"
 #include "minecraft/versions/bedrock_1_26_70_26.hpp"
+#include "minecraft/versions/bedrock_1_26_70_3.hpp"
 #include <atomic>
 #include <stdexcept>
 #ifdef _WIN32
@@ -24,6 +25,8 @@ const CompatibilityProfile* selectCompatibility(const ExecutableIdentity& identi
         return &versions::bedrock126651;
     if (identity.fileVersion == versions::bedrock1267026.fileVersion)
         return &versions::bedrock1267026;
+    if (identity.fileVersion == versions::bedrock126703.fileVersion)
+        return &versions::bedrock126703;
     return nullptr;
 }
 const CompatibilityProfile* runningCompatibility() noexcept { return selected.load(std::memory_order_acquire); }
