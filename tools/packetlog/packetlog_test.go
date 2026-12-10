@@ -151,3 +151,32 @@ func TestReassemblesResourcePack(t *testing.T) {
 		t.Fatalf("manifest not extracted: %v %q", err, manifest)
 	}
 }
+
+func TestHidesIdentityTokens(t *testing.T) {
+	const token = "eyJTOKENSHOULDNOTLEAK"
+	c := writeCapture(t, []fakePacket{
+		{pk: &packet.ServerToClientHandshake{JWT: []byte(token)}},
+		{pk: &packet.Text{TextType: packet.TextTypeRaw, Message: "hello"}},
+	})
+	entries := allEntries(t, c)
+	p := &printer{cap: c, dec: newDecoder(), fields: true}
+	if line := p.line(entries[0]); strings.Contains(line, token) || !strings.Contains(line, "fields_redacted") {
+		t.Fatalf("find line leaks or lacks the note: %s", line)
+	}
+	if line := p.line(entries[1]); !strings.Contains(line, "hello") {
+		t.Fatalf("ordinary packet lost its fields: %s", line)
+	}
+	var hidden, shown bytes.Buffer
+	if err := runGet(&hidden, c, 1, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(hidden.String(), token) || strings.Contains(hidden.String(), "body (") {
+		t.Fatalf("get leaks the token:\n%s", hidden.String())
+	}
+	if err := runGet(&shown, c, 1, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(shown.String(), "body (") {
+		t.Fatalf("reveal_secrets did not show the packet:\n%s", shown.String())
+	}
+}
