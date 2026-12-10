@@ -6,6 +6,8 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <chrono>
+#include <mutex>
 #include <cstdio>
 #include <stdexcept>
 #include <filesystem>
@@ -23,6 +25,9 @@ namespace {
 using Json = nlohmann::json;
 
 std::unordered_map<std::string, int> g_options_keys;    // Minecraft action -> Windows VK
+std::mutex g_options_keys_mutex;                         // guards g_options_keys and the two below
+fs::file_time_type g_options_time{};                     // options.txt write time when last parsed
+std::chrono::steady_clock::time_point g_options_checked{}; // when that time was last compared
 std::unordered_map<std::string, std::string> g_overrides; // action -> key name (manual)
 int g_port = 18080;
 std::string g_auth_token;
@@ -111,6 +116,8 @@ fs::path auto_options_path()
 
 void parse_options(const fs::path& path)
 {
+    std::error_code ec;
+    g_options_time = fs::last_write_time(path, ec);
     g_options_keys.clear();
     std::ifstream in(path);
     if (!in)
@@ -264,7 +271,10 @@ void load()
     g_options_path = read(j, "options_path", std::string());
     fs::path options = game_options_path();
     if (!options.empty())
+    {
+        std::lock_guard lock(g_options_keys_mutex);
         parse_options(options);
+    }
     if (!g_error.empty())
         log(g_error);
     for (const auto& warning : g_warnings)
@@ -292,9 +302,23 @@ std::string key_for(const std::string& action)
     if (ov != g_overrides.end())
         return ov->second;
 
-    auto opt = g_options_keys.find(action);
-    if (opt != g_options_keys.end())
-        return "vk:" + std::to_string(opt->second);
+    {
+        // Follow keybind changes made in the game: re-read options.txt when it was written since
+        // the last look (checked at most once a second).
+        std::lock_guard lock(g_options_keys_mutex);
+        const auto now = std::chrono::steady_clock::now();
+        if (now - g_options_checked > std::chrono::seconds(1))
+        {
+            g_options_checked = now;
+            const fs::path options = game_options_path();
+            std::error_code ec;
+            if (!options.empty() && fs::last_write_time(options, ec) != g_options_time && !ec)
+                parse_options(options);
+        }
+        auto opt = g_options_keys.find(action);
+        if (opt != g_options_keys.end())
+            return "vk:" + std::to_string(opt->second);
+    }
 
     auto fb = fallback().find(action);
     if (fb != fallback().end())

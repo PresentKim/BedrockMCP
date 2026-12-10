@@ -1,15 +1,14 @@
 #pragma once
 
+#include "result.hpp"
+
 #include <string>
 
 // Sends chat messages and runs commands through the functions the chat screen calls on
 // Enter, without opening the chat UI. Exact build 1.26.65.1.
 namespace chat {
 
-struct Result {
-    bool ok = false;
-    std::string text;
-};
+using Result = bedrock::Result;
 
 // Hook the screen model tick in the background; queued messages go out from it.
 void init();

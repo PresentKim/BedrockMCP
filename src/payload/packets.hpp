@@ -1,5 +1,7 @@
 #pragma once
 
+#include "result.hpp"
+
 #include <string>
 #include <vector>
 
@@ -8,10 +10,7 @@
 // tools/packetlog/packetlog.exe, which also decodes fields with gophertunnel.
 namespace packets {
 
-struct Result {
-    bool ok = false;
-    std::string text;
-};
+using Result = bedrock::Result;
 
 // Installs the packet hooks and opens a capture in %TEMP%. Blocks briefly; run it on its own thread.
 void start(bool eager_fields);
