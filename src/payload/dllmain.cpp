@@ -858,14 +858,14 @@ std::unordered_map<std::string, std::string> tool_descriptions()
         {"send_chat", "Send chat or run a command immediately, without opening the chat screen and without "
                       "focus: 'text' starting with '/' runs as a command (e.g. '/time set day'), anything else is "
                       "sent as a chat message. It calls the same functions the chat screen calls on Enter, from the "
-                      "game's own tick, so it needs a world or server to be open. Exact build 1.26.65.1; the "
-                      "keyboard-based 'chat' tool works on any build."},
+                      "game's own tick, so it needs a world or server to be open. Exact builds 1.26.65.1, 1.26.70.3 and Preview "
+                      "1.26.70.26; the keyboard-based 'chat' tool works on any build."},
         {"options_set", "Set a game option by save name in the running game and save options.txt. 'value' is "
                         "a string in the units options_get (source live) shows, which can differ from options.txt "
                         "(gfx_viewdistance is chunks live, blocks in the file): bool 0/1, an integer or number "
                         "inside the shown range (out-of-range values are refused), or text. Returns the value "
-                        "before and after. Keybinds and per-input-mode options are not settable. Exact build "
-                        "1.26.65.1."},
+                        "before and after. Keybinds and per-input-mode options are not settable. Exact builds "
+                        "1.26.65.1, 1.26.70.3 and Preview 1.26.70.26."},
         {"spyglass_overlay", "Show ('visible' true) or hide ('visible' false) the spyglass packet overlay in "
                              "game, or report its state when 'visible' is omitted. The payload hides it once "
                              "spyglass loads unless config.json sets spyglass_start_hidden to false; F12 in game "
@@ -936,7 +936,8 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                          "answers only while an Ore UI route is showing."},
         {"main_menu", "Go back to the main menu without restarting: in a world it leaves the world (saving a "
                       "local world, like Save & Quit) and waits until it has unloaded, then shows the main menu; out "
-                      "of a world it closes whatever screens are open. Returns when start_screen shows."},
+                      "of a world it closes whatever screens are open. Returns when the main menu shows (the legacy "
+                      "start_screen up to 1.26.65, the Ore UI /main-menu route from 1.26.70)."},
         {"open_play_screen", "Open a tab of the Play screen directly: 'worlds' (your worlds), 'servers' (saved and "
                              "featured servers), 'realms' or 'friends'. Works from any menu, not from inside a world "
                              "(call main_menu first)."},
@@ -1008,7 +1009,7 @@ DWORD WINAPI start_server(LPVOID)
 {
     config::load();
     std::thread(input_worker).detach();
-    input::init_feed(config::feed_signature().c_str());
+    input::init_feed(config::feed_signatures());
     ui::init();
     spyglass_control::init(config::spyglass_start_hidden());
     options::init();

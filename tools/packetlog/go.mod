@@ -2,7 +2,7 @@ module github.com/presentkim/bedrockmcp/tools/packetlog
 
 go 1.25.0
 
-require github.com/sandertv/gophertunnel v1.63.0
+require github.com/sandertv/gophertunnel v1.64.0
 
 require (
 	github.com/go-gl/mathgl v1.1.0 // indirect

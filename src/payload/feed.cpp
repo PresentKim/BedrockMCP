@@ -10,6 +10,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <MinHook.h>
 
@@ -27,7 +28,7 @@ std::atomic<bool> g_hooked{false};
 std::atomic<void*> g_self{nullptr};
 std::atomic<int> g_x{0};
 std::atomic<int> g_y{0};
-std::string g_signature;
+std::vector<std::string> g_signatures;
 
 void detour(void* self, int a, int b, int c, int d, int e, int f, int g, int h)
 {
@@ -83,14 +84,14 @@ void* find_static_instance(uint8_t* feed_addr)
 constexpr size_t kPatchedPrologue = 16;
 
 // Another tool (spyglass) may already have replaced feed's first bytes with a jump.
-uint8_t* find_patched_feed()
+uint8_t* find_patched_feed(const std::string& signature)
 {
     size_t pos = 0;
     for (size_t token = 0; token < kPatchedPrologue && pos != std::string::npos; ++token)
-        pos = g_signature.find_first_not_of(' ', g_signature.find(' ', pos));
+        pos = signature.find_first_not_of(' ', signature.find(' ', pos));
     if (pos == std::string::npos)
         return nullptr;
-    uint8_t* tail = find_pattern("Minecraft.Windows.exe", g_signature.c_str() + pos);
+    uint8_t* tail = find_pattern("Minecraft.Windows.exe", signature.c_str() + pos);
     if (!tail)
         return nullptr;
     uint8_t* start = tail - kPatchedPrologue;
@@ -100,9 +101,15 @@ uint8_t* find_patched_feed()
 
 bool try_hook()
 {
-    uint8_t* addr = find_pattern("Minecraft.Windows.exe", g_signature.c_str());
-    if (!addr)
-        addr = find_patched_feed();
+    uint8_t* addr = nullptr;
+    for (const auto& signature : g_signatures)
+    {
+        addr = find_pattern("Minecraft.Windows.exe", signature.c_str());
+        if (!addr)
+            addr = find_patched_feed(signature);
+        if (addr)
+            break;
+    }
     if (!addr)
         return false;
     void* instance = find_static_instance(addr);
@@ -133,10 +140,13 @@ void* resolve_self()
 
 } // namespace
 
-void init(const char* signature)
+void init(const std::vector<std::string>& signatures)
 {
-    g_signature = signature ? signature : "";
-    if (g_signature.empty())
+    g_signatures.clear();
+    for (const auto& signature : signatures)
+        if (!signature.empty())
+            g_signatures.push_back(signature);
+    if (g_signatures.empty())
         return;
     // The game lazily decrypts MouseDevice::feed when it first runs, so the
     // signature is absent at startup. Retry in the background until it appears,

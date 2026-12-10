@@ -4,18 +4,34 @@ Most of BedrockMCP works on any build, but a few parts depend on addresses or la
 
 Keep a copy of each build's executable outside `%LOCALAPPDATA%` (for example `C:\Users\<you>\re-inputs\mcbe-win-<version>\`), because the game's own folder is protected and REA refuses ReFS drives. Read the file version from the PE version resource; the profiles below select on it.
 
-Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1 and Minecraft Preview 1.26.70.26.
+Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1, 1.26.70.3 and Minecraft Preview 1.26.70.26. Release 1.26.70.3 was ported from the files alone, without running the game; the checks it still needs in game are listed under "Release 1.26.70.3" below.
 
 | Part | Where it lives | What changes per build |
 | --- | --- | --- |
-| Mouse injection | `config.json` `feed_signature` (`preview_feed_signature` in Preview), `src/payload/feed.cpp` | The byte pattern and arguments of `MouseDevice::feed` |
+| Mouse injection | `config.json` `feed_signature` (`preview_feed_signature` in Preview), built-in fallbacks in `src/payload/config.cpp`, `src/payload/feed.cpp` | The byte pattern and arguments of `MouseDevice::feed` |
 | JSON UI tools and F3/F5 overlay | `third_party/conduit/src/minecraft/versions/bedrock_*.hpp`, `compatibility.cpp`; hover factory signature in `experimental/legacy_reload.cpp` | RVAs of the reload, frame, screen and renderer functions, tables and masks; struct offsets |
 | spyglass packet capture | `spyglass/spyglass-<ver>-<client>.dll`; `tools/relay.mjs` `EDITIONS` | Which spyglass DLL supports the build |
 | spyglass overlay hide | `src/payload/spyglass.cpp` `kBuilds` | Offsets inside one spyglass DLL build |
 | Packet decoding | `tools/packetlog/go.mod` (gophertunnel), `capture.go` | Protocol version, spyglass capture format |
-| Live options (`options_get` live, `options_set`) | `src/payload/options.cpp` `k126651`, `k1267026` | `OptionRegistry::get` RVA, registry and Option layouts |
+| Live options (`options_get` live, `options_set`) | `src/payload/options.cpp` `k126651`, `k126703`, `k1267026` | `OptionRegistry::get` RVA, registry and Option layouts |
 | Direct chat (`send_chat`) | `src/payload/chat.cpp` `kBuilds` | Tick hook, chat send and command RVAs, model offsets |
 | Ore UI tools (`ore_*`, `main_menu`, `open_play_screen`, server tools) | `src/payload/oreui.cpp` `kCohtml` | `cohtml.WindowsDesktop.dll` view vtable and the view-to-context offsets; route, facet and command names in `data/gui/dist/hbui` |
+
+## Release 1.26.70.3
+
+The executable is built without assertions, like 1.26.65.1, so `port_rvas.py 1.26.65.1 1.26.70.3` matched far more than it did for Preview, but its struct layouts are the Preview 1.26.70.26 ones. Every address below was confirmed by a second path on the file (no running game).
+
+- feed (0xf256c0) is the eight-argument Preview shape, and its bytes are already decrypted on disk. The default `feed_signature` is now that pattern; the payload also tries the built-in 1.26.70 and pre-1.26.70 patterns after the configured one, so a `config.json` written by an older build keeps working.
+- Live options (`k126703`): `get` 0x2a65c70 matched byte for byte; `isValidOption` reads `cmp edx, 0x344` and `[rcx+rax*8+0x20]`, `elevateSaveRequestMode` sits at `+0x120` (field `0x1a94`), and `saveIfNeeded` reads the path at `+0x1a70`: the Preview layout.
+- Direct chat: `_sendChatMessage` 0x1661010 (prefix match) still reads the model at `controller+0xd48` and calls `sendChatMessage` 0x15ea060 and the command function 0x77082b0. Like Preview, no controller calls the model tick any more (65 had 37 reads of `controller+0xbf0` around `ScreenController::tick` callers, 70.3 has 19), so the payload hooks `ScreenController::tick` 0x39d7e40 (strict prefix match of 0x4b47f30) and reads the model at `+0xbf0`. A wrapper that loose-matched the old model-tick wrapper calls 0x63de800, which is an unrelated 0x30d0-byte function; do not use it.
+- Conduit (`bedrock_1_26_70_3.hpp`): loader 0x119d290, frame 0x11e0ca0, uiReloadCallback 0x1412e00, serviceMethod 0xd98530, setClip, fill, drawText, spriteDraw and the resource constructor matched by bytes. The owner, scene stack, service, render context and font tables came through their slots and references and were checked against those matches (owner `+0x60`/`+0x10`, render context `+0x28`/`+0x80`/`+0xa8`). The `ClientInstance` table is the reordered Preview one: `+0x1c8` reads `[rcx+0x1d0]`, `+0x6c0` reads `[rcx+0x240]`, `+0x660`/`+0x668` read `[rcx+0x5f8]`. The completion (callable `+0x10`, 0x1253d60) passes `owner+0x9f8` to a walker reading `[node+0x40]`, and `cmp qword [rsi+0xa00], 1` occurs once. frameCaller is the Preview byte pattern (0x8b7d74). primaryScreenNameCaller (0x7966e2b) is the return after `call [rax+0x160]` in the function that calls client `+0x668` and compares the name with `hud_screen`. viewRender (0x6427070) is the call after the render context constructor (0x61f2bd0) in the legacy scene render (`UIScene - render`, slot `+0x98`). Both component masks are read as `mov rcx,[rip+mask]; mov rax,[reg+0xb0]; test rax,rcx`.
+- Hover types: the factory has the Preview prologue, but its type call sits at `+0x71c` (Preview `+0x6cf`, 1.26.6x `+0x723`), so `installHoverTypeHooks` now takes the one call in the factory's first 0x1000 bytes that is followed by `90 83 f8 17 0f 87`.
+- cohtml: `cohtml.WindowsDesktop.dll` is byte for byte the 1.26.65.1 file, so `kCohtml` covers it.
+- Ore UI: the `vanillaPreStartCommandGroup` (and `goToMainMenu`) is gone from the executable and the bundle, and the main menu is the Ore UI route `/main-menu` (`routes.json`, prerequisites `main-scene-stack`, `flux-if-possible`, `background`). `main_menu` keeps the old command where it exists; otherwise it waits for `/main-menu`, goes back to it with `core:router:go` when it is in the router history, or pushes it. The router, facet and server names the other tools use are unchanged.
+- spyglass: `createPacket` (0x2b65520, max id `0x170`) matches the v0.4.0 release pattern byte for byte (no stack cookie, unlike Preview), and `verify_client` of the 1.26.60 DLL accepts 1.26.70, so the relay keeps injecting it. The packet walk goes up to id 512, so the new ids are covered.
+- Packet decoding: protocol 2259, gophertunnel v1.64.0.
+
+Still to check in game on 1.26.70.3: `conduit.log` shows `automatic_backend_armed`; `ui_screen`, `ui_tree`, `ui_reload`, `ui_overlay` (F3/F5, hover types); `options_get` live and one `options_set`; `send_chat` with chat and a command; mouse `move`/`click` through feed; `main_menu` from a world and from the Play screen; `open_play_screen`, `server_list`, `connect_server`; spyglass capture growing and `packet_find` decoding with the new gophertunnel.
 
 ## Carrying addresses with port_rvas.py
 
@@ -159,7 +175,7 @@ $util = "C:\Program Files (x86)\LLVM\bin\llvm-pdbutil.exe"
 
 ## Packet decoding
 
-`tools/packetlog` decodes spyglass capture bodies with gophertunnel. When the game's protocol number changes (`bedrock-protocol-docs` releases list it; 1.26.60 to 1.26.65 is 2225), update `github.com/sandertv/gophertunnel` in `go.mod` to a release whose `minecraft/protocol/info.go` has that `CurrentProtocol`, then `go test ./...`. Packets gophertunnel does not know show `gophertunnel_error` or `gophertunnel_unread`; the client's own decode result from spyglass is unaffected. Preview 1.26.70.26 speaks protocol 2259 (the constant the `LoginPacket` constructor stores); no gophertunnel release or branch has it yet (`feature/26.70` is at 2250).
+`tools/packetlog` decodes spyglass capture bodies with gophertunnel. When the game's protocol number changes (`bedrock-protocol-docs` releases list it; 1.26.60 to 1.26.65 is 2225), update `github.com/sandertv/gophertunnel` in `go.mod` to a release whose `minecraft/protocol/info.go` has that `CurrentProtocol`, then `go test ./...`. Packets gophertunnel does not know show `gophertunnel_error` or `gophertunnel_unread`; the client's own decode result from spyglass is unaffected. 1.26.70 (Preview 1.26.70.26 and release 1.26.70.3) speaks protocol 2259 (the constant the `LoginPacket` constructor stores); gophertunnel v1.64.0 has it.
 
 `capture.go` reads spyglass capture format version 2 (`SPYGCAP\0`, `.cap` blobs and 32-byte `.index` entries, from upstream `src/spyglass/overlay/store.cpp`). If a spyglass release changes `kVersion` there, the reader refuses the file with a message naming both versions; update the entry layout from `store.h`.
 

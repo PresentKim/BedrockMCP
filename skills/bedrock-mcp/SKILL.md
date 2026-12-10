@@ -19,8 +19,8 @@ All coordinates for `move`, `click`, `ui_*` and `ore_*` are client pixels of the
 
 | Screen | System | Read | Click |
 | --- | --- | --- | --- |
-| Main menu (`start_screen`), HUD (`hud_screen`), "exit Minecraft?" dialog, and other screens `ui_screen` can name | Legacy JSON UI | `ui_screen`, `ui_tree`, `ui_at`, `ui_screenshot` | `ui_click` |
-| Play screen (Worlds, Realms, Servers tabs), server add form, friends drawer, other HTML screens | Ore UI | `ore_tree` | `ore_click` |
+| Main menu up to 1.26.65 (`start_screen`), HUD (`hud_screen`), "exit Minecraft?" dialog, and other screens `ui_screen` can name | Legacy JSON UI | `ui_screen`, `ui_tree`, `ui_at`, `ui_screenshot` | `ui_click` |
+| Main menu from 1.26.70 (route `/main-menu`), Play screen (Worlds, Realms, Servers tabs), server add form, friends drawer, other HTML screens | Ore UI | `ore_tree` | `ore_click` |
 
 Which system a given screen uses can change between game versions, so check instead of assuming. Tell them apart: `ui_screen` names a legacy screen, or fails / reports `none` on an Ore UI screen. `screen_stack` shows whether a world is loaded, the legacy screen name, and (while an Ore UI route is showing) the whole screen stack, where legacy screens appear as `/__bedrock__/<name>`.
 
@@ -66,6 +66,6 @@ Which system a given screen uses can change between game versions, so check inst
 
 - Wrong screen or stuck dialog: `main_menu`.
 - `feed is not ready`: wait a few seconds and retry; `state` shows `feed_ready`.
-- `ore_*` says no view or unknown cohtml build: Ore UI tools exist only for game 1.26.65.1; fall back to `screenshot` plus `move`/`click`.
+- `ore_*` says no view or unknown cohtml build: Ore UI tools exist only for the cohtml build that game 1.26.65.1, 1.26.70.3 and Preview 1.26.70.26 ship; fall back to `screenshot` plus `move`/`click`.
 - `the game's UI thread did not run a frame`: the game is minimized or loading; wait, or ask the user to restore the window.
 - Build-specific tools (`send_chat`, `options_set`, `ore_*`, `main_menu`, server tools) say so in their error on another game build.

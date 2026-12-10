@@ -37,13 +37,17 @@ PROCESS = "Minecraft.Windows.exe"
 # relocate feed across minor version changes.
 EXACT_DEFAULT = (
     "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48 44 89 CF 44 89 C3 89 D5 "
-    "48 89 CE 44 0F B7 A4 24 C0 00 00 00 44 0F B7 AC 24 B8 00 00 00 44 0F B7 "
-    "BC 24 B0 00 00 00 0F B6 84 24 C8 00 00 00"
+    "48 89 CE 44 8B B4 24 C8 00 00 00 44 0F B7 A4 24 C0 00 00 00 44 0F B7 AC "
+    "24 B8 00 00 00 44 0F B7 84 24 B0 00 00 00 0F B6 84 24 D0 00 00 00"
 )
-RELAXED = (
+# 1.26.70 and later read one more stack argument (an int at rsp+0xc8) than 1.26.40 to 1.26.65.
+RELAXED_PATTERNS = (
+    "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC ?? 44 89 CF 44 89 C3 89 D5 "
+    "48 89 CE 44 8B B4 24 ?? ?? 00 00 44 0F B7 A4 24 ?? ?? 00 00 44 0F B7 AC "
+    "24 ?? ?? 00 00 44 0F B7 84 24 ?? ?? 00 00 0F B6 84 24 ?? ?? 00 00",
     "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC ?? 44 89 CF 44 89 C3 89 D5 "
     "48 89 CE 44 0F B7 A4 24 ?? ?? 00 00 44 0F B7 AC 24 ?? ?? 00 00 44 0F B7 "
-    "BC 24 ?? ?? 00 00 0F B6 84 24 ?? ?? 00 00"
+    "BC 24 ?? ?? 00 00 0F B6 84 24 ?? ?? 00 00",
 )
 
 JS = r"""
@@ -109,16 +113,20 @@ def main():
         return
 
     print("\nConfigured signature did not match uniquely. Trying the relaxed pattern...")
-    relaxed_hits = api.scan(RELAXED)
-    print(f"Relaxed pattern matches: {len(relaxed_hits)} {relaxed_hits}")
+    relaxed, relaxed_hits = RELAXED_PATTERNS[0], []
+    for relaxed in RELAXED_PATTERNS:
+        relaxed_hits = api.scan(relaxed)
+        print(f"Relaxed pattern matches: {len(relaxed_hits)} {relaxed_hits}")
+        if relaxed_hits:
+            break
 
     if len(relaxed_hits) == 1:
         rva = relaxed_hits[0]
-        fresh = to_sig(api.dump(rva, 60))
+        fresh = to_sig(api.dump(rva, len(relaxed.split())))
         print(f"\nFound feed at RVA {rva}. Paste this into config.json \"feed_signature\":\n")
         print(fresh)
         print("\n(If a later update shifts bytes again, the robust wildcarded pattern also works:)")
-        print(RELAXED)
+        print(relaxed)
     elif len(relaxed_hits) == 0:
         print("\nNothing found. Either:")
         print("  - bedrock_mcp.dll already hooked feed (state feed_ready:true) - then the")

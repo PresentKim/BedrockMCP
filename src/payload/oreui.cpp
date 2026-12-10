@@ -614,6 +614,35 @@ Result screen_stack()
     return {true, where + "\n" + legacy + "\n" + describe_stack(state)};
 }
 
+namespace {
+
+constexpr const char* kMainMenuRoute = "/main-menu";
+
+bool is_main_menu(const std::string& route)
+{
+    return route.rfind(kMainMenuRoute, 0) == 0 && (route.size() == 10 || route[10] == '?' || route[10] == '/');
+}
+
+// True once the main menu shows: the Ore UI /main-menu route (1.26.70) or the legacy start_screen.
+bool wait_for_main_menu(int timeout_ms)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    for (;;)
+    {
+        if (ui::current_screen() == "start_screen")
+            return true;
+        std::string error;
+        Json state = router_state(error, 300);
+        if (!state.is_null() && is_main_menu(state.value("location", std::string())))
+            return true;
+        if (std::chrono::steady_clock::now() >= deadline)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+}
+
+} // namespace
+
 Result main_menu()
 {
     std::string error;
@@ -636,14 +665,45 @@ Result main_menu()
         }
         done = "left the world; ";
     }
+    // Up to 1.26.65 the main menu is the legacy start_screen, reached through the PreStart command
+    // group. 1.26.70 removed that group and shows the main menu as the Ore UI route /main-menu.
     Result called = command("vanillaPreStartCommandGroup", "goToMainMenu", "[]");
-    if (!called.ok)
+    if (called.ok)
+    {
+        ui::Result reached = ui::wait_for_screen("start_screen", "", 5000);
+        if (reached.ok)
+            return {true, done + "the main menu (start_screen) is showing"};
+        return {true, done + "asked for the main menu, but start_screen was not seen yet (" + reached.text +
+                          "); check with screen_stack or screenshot"};
+    }
+    if (called.text.find("no command group") == std::string::npos)
         return {false, done + called.text};
-    ui::Result reached = ui::wait_for_screen("start_screen", "", 5000);
-    if (reached.ok)
-        return {true, done + "the main menu (start_screen) is showing"};
-    return {true, done + "asked for the main menu, but start_screen was not seen yet (" + reached.text +
-                      "); check with screen_stack or screenshot"};
+    if (wait_for_main_menu(world == 1 ? 5000 : 0))
+        return {true, done + "the main menu (" + std::string(kMainMenuRoute) + ") is showing"};
+    Json state = router_state(error, 1000);
+    if (state.is_null())
+        return {false, done + error};
+    // Go back to /main-menu when it is in the router history, so the menus above it close; otherwise push it.
+    const Json history = state.value("history", Json::array());
+    int index = -1;
+    for (int i = 0; i < static_cast<int>(history.size()); ++i)
+        if (history[i].is_string() && is_main_menu(history[i].get<std::string>()))
+            index = i;
+    Json sent;
+    if (index >= 0)
+        sent = main_view_value("engine.trigger(\"core:router:go\"," +
+                                   std::to_string(index - static_cast<int>(history.size()) + 1) + "),\"sent\"",
+                               error);
+    if (sent.is_null())
+    {
+        Result moved = navigate(kMainMenuRoute, false);
+        if (!moved.ok)
+            return {false, done + moved.text};
+    }
+    if (wait_for_main_menu(5000))
+        return {true, done + "the main menu (" + std::string(kMainMenuRoute) + ") is showing"};
+    return {true, done + "asked for " + std::string(kMainMenuRoute) +
+                      ", but it was not seen yet; check with screen_stack or screenshot"};
 }
 
 Result open_play(const std::string& tab)

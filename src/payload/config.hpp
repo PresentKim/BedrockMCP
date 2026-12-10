@@ -31,9 +31,10 @@ std::string auth_token();
 // Default input delivery: "postmessage" or "feed".
 std::string input_mode();
 
-// Byte-pattern signature for MouseDevice::feed (version-specific; editable so a
-// game update can be handled without recompiling).
-std::string feed_signature();
+// Byte-pattern signatures for MouseDevice::feed, tried in order: the configured one
+// (version-specific; editable so a game update can be handled without recompiling),
+// then the built-in 1.26.70 and pre-1.26.70 patterns.
+std::vector<std::string> feed_signatures();
 
 // Reload JSON UI automatically when a .json file under a watched directory changes.
 bool ui_auto_reload();

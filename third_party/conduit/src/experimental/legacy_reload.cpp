@@ -239,12 +239,11 @@ bool installHoverTypeHooks() {
     auto factory = findHoverNativeFunction(code, start,
         "\x55\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x53\x48\x81\xec\x48\x0a\x00\x00"
         "\x48\x8d\xac\x24\x80\x00\x00\x00\x66\x0f\x7f\xb5\xb0\x09\x00\x00"sv);
-    std::size_t factoryTypeCall = 0x723;
     if (!factory) {
+        // 1.26.70 (Preview .26 and release .3) grew the factory frame.
         factory = findHoverNativeFunction(code, start,
             "\x55\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x53\x48\x81\xec\x38\x0a\x00\x00"
             "\x48\x8d\xac\x24\x80\x00\x00\x00\x66\x0f\x7f\xb5\xa0\x09\x00\x00"sv);
-        factoryTypeCall = 0x6cf;
     }
     const auto destructor = findHoverNativeFunction(code, start,
         "\x41\x57\x41\x56\x56\x57\x53\x48\x83\xec\x30\x48\x89\xce"
@@ -256,8 +255,17 @@ bool installHoverTypeHooks() {
         return address > state.base && minecraft::matchesMainExecutableCode(address - state.base,
             {reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size()});
     };
-    const auto call = factory + factoryTypeCall;
-    if (!matches(call, "\xe8"sv) || !matches(call + 5, "\x90\x83\xf8\x17\x0f\x87"sv)) return false;
+    // The type call sits at +0x723 in 1.26.6x, +0x6cf in Preview 1.26.70.26 and +0x71c in 1.26.70.3,
+    // so take the one call in the factory's head that is followed by the type range check.
+    constexpr std::size_t factoryHead = 0x1000;
+    if (factory < start || factory - start + factoryHead > code.size()) return false;
+    const std::string_view head(code.data() + (factory - start), factoryHead);
+    constexpr auto typeCheck = "\x90\x83\xf8\x17\x0f\x87"sv;
+    const auto check = head.find(typeCheck);
+    if (check == std::string_view::npos || check < 5 || head.find(typeCheck, check + 1) != std::string_view::npos)
+        return false;
+    const auto call = factory + check - 5;
+    if (!matches(call, "\xe8"sv) || !matches(call + 5, typeCheck)) return false;
     const auto getter = relativeTarget(call + 5);
     if (!matches(getter, "\x55\x56\x48\x81\xec\x88\x00\x00\x00\x48\x8d\xac\x24\x80\x00\x00\x00"sv) ||
         !matches(getter + 0x19, "\x48\x8d\x05"sv) ||
