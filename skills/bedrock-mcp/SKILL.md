@@ -19,8 +19,8 @@ All coordinates for `move`, `click`, `ui_*` and `ore_*` are client pixels of the
 
 | Screen | System | Read | Click |
 | --- | --- | --- | --- |
-| Main menu up to 1.26.65 (`start_screen`), HUD (`hud_screen`), "exit Minecraft?" dialog, and other screens `ui_screen` can name | Legacy JSON UI | `ui_screen`, `ui_tree`, `ui_at`, `ui_screenshot` | `ui_click` |
-| Main menu from 1.26.70 (route `/main-menu`), Play screen (Worlds, Realms, Servers tabs), server add form, friends drawer, other HTML screens | Ore UI | `ore_tree` | `ore_click` |
+| Main menu (`start_screen`; the 1.26.70 bundle also has an Ore UI `/main-menu` route), HUD (`hud_screen`), "exit Minecraft?" dialog, and other screens `ui_screen` can name | Legacy JSON UI | `ui_screen`, `ui_tree`, `ui_at`, `ui_screenshot` | `ui_click` |
+| Play screen (Worlds, Realms, Servers tabs), server add form, friends drawer, other HTML screens | Ore UI | `ore_tree` | `ore_click` |
 
 Which system a given screen uses can change between game versions, so check instead of assuming. Tell them apart: `ui_screen` names a legacy screen, or fails / reports `none` on an Ore UI screen. `screen_stack` shows whether a world is loaded, the legacy screen name, and (while an Ore UI route is showing) the whole screen stack, where legacy screens appear as `/__bedrock__/<name>`.
 
