@@ -65,7 +65,7 @@ If `auth_token` is set in `config.json`, pass it as a Bearer header:
 node tools\relay.mjs
 ```
 
-Point the client at `http://127.0.0.1:18081/mcp` instead of port 18080. The relay looks for the injector in `build\relwithdebinfo\`; set `BEDROCK_MCP_INJECTOR` to use another one. It does not forward `auth_token`. Logs and the cached tool list are in `%LOCALAPPDATA%\BedrockMCP\`.
+Point the client at `http://127.0.0.1:18081/mcp` instead of port 18080. The relay looks for the injector in `build\relwithdebinfo\`; set `BEDROCK_MCP_INJECTOR` to use another one. It forwards the payload's `auth_token` from the `config.json` next to that injector (or `BEDROCK_MCP_TOKEN`), and `BEDROCK_RELAY_TOKEN` makes the relay itself require `Authorization: Bearer <token>`. Logs and the cached tool list are in `%LOCALAPPDATA%\BedrockMCP\`.
 
 ### Agent skill
 
@@ -78,6 +78,10 @@ Point the client at `http://127.0.0.1:18081/mcp` instead of port 18080. The rela
 * The Conduit hooks log to `%LOCALAPPDATA%\BedrockMCP\conduit.log`, and the overlay to `overlay.log` (factory rows while F3 is open). The overlay polls F3 and F5 every 15 ms, so synthetic key presses must be held briefly; the `key` tool's PostMessage presses do not reach it. Control types in `ui_tree` are known only for controls created after injection; `ui_reload` rebuilds them.
 * Re-inject after each game restart.
 * After a game update, regenerate `feed_signature` with `find_feed_signature.py` and place it in `config.json` (in the same folder as the DLL and injector). [docs/porting.md](docs/porting.md) lists every build-specific part (feed, the Conduit profile, packet capture, packet decoding) and how each was found.
+
+### Security
+
+The tools can run commands in the game, run scripts in its UI and write files, so both servers listen on 127.0.0.1 only and refuse requests a web page could make: the payload rejects a non-loopback `Host` and cross-site `Origin` (DNS rebinding), and the relay also requires `Content-Type: application/json`. Set `auth_token` if other local programs should not reach the tools. If `config.json` cannot be parsed, every tool except `ping` and `state` returns the parse error until it is fixed, so a typo never drops `auth_token`; keys with the wrong type keep their default and are listed under `config_warnings` in `state`. The payload logs to `%LOCALAPPDATA%\BedrockMCP\payload.log`.
 
 ## Build from source
 

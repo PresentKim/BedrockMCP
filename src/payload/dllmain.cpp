@@ -62,6 +62,7 @@ std::string base64(const std::string& bytes)
 std::mutex g_input_mutex;
 std::condition_variable g_input_cv;
 std::deque<std::function<void()>> g_input_queue;
+std::string g_input_error; // last exception an input task threw, under g_input_mutex
 
 void input_worker()
 {
@@ -74,7 +75,26 @@ void input_worker()
             task = std::move(g_input_queue.front());
             g_input_queue.pop_front();
         }
-        task();
+        // An exception escaping this thread would end the game, so keep it here.
+        std::string error;
+        try
+        {
+            task();
+        }
+        catch (const std::exception& e)
+        {
+            error = std::string("input task failed: ") + e.what();
+        }
+        catch (...)
+        {
+            error = "input task failed with an unknown exception";
+        }
+        if (!error.empty())
+        {
+            config::log(error);
+            std::lock_guard<std::mutex> lock(g_input_mutex);
+            g_input_error = error;
+        }
     }
 }
 
@@ -162,6 +182,77 @@ std::string unknown_key(const std::string& requested)
            "right, jump, sneak, sprint, chat, command, inventory, drop, pause)";
 }
 
+// Check one batch action before anything in the batch runs, so a field of the wrong type or
+// range is reported to the caller instead of failing on the input thread. Returns "" when valid.
+std::string check_action(const Json& a)
+{
+    if (!a.is_object())
+        return "is not an object";
+    auto it = a.find("tool");
+    if (it == a.end() || !it->is_string())
+        return "needs a string 'tool' (key, type, click, move, look, scroll or wait)";
+    const std::string tool = it->get<std::string>();
+    auto number = [&](const char* key, bool required, double lo, double hi) -> std::string {
+        auto v = a.find(key);
+        if (v == a.end() || v->is_null())
+            return required ? std::string("needs a number '") + key + "'" : std::string();
+        if (!v->is_number())
+            return std::string("'") + key + "' must be a number";
+        const double d = v->get<double>();
+        if (d < lo || d > hi)
+            return std::string("'") + key + "' must be between " + std::to_string(static_cast<long long>(lo)) +
+                   " and " + std::to_string(static_cast<long long>(hi));
+        return {};
+    };
+    auto text = [&](const char* key, bool required, std::initializer_list<const char*> allowed) -> std::string {
+        auto v = a.find(key);
+        if (v == a.end() || v->is_null())
+            return required ? std::string("needs a string '") + key + "'" : std::string();
+        if (!v->is_string())
+            return std::string("'") + key + "' must be a string";
+        if (allowed.size() == 0)
+            return {};
+        const std::string value = v->get<std::string>();
+        std::string names;
+        for (const char* option : allowed)
+        {
+            if (value == option)
+                return {};
+            names += (names.empty() ? "" : ", ") + std::string(option);
+        }
+        return std::string("'") + key + "' must be one of " + names;
+    };
+    auto first = [](std::initializer_list<std::string> errors) {
+        for (const auto& e : errors)
+            if (!e.empty())
+                return e;
+        return std::string();
+    };
+    const auto method = [&] { return text("method", false, {"post", "postmessage", "feed"}); };
+    constexpr double kCoord = 32767;
+    if (tool == "wait")
+        return number("ms", true, 0, 10000);
+    if (tool == "key")
+    {
+        std::string e = first({text("key", true, {}), text("action", false, {"press", "down", "up"}), method()});
+        if (e.empty() && !input::valid_key(config::key_for(a["key"].get<std::string>())))
+            e = unknown_key(a["key"].get<std::string>());
+        return e;
+    }
+    if (tool == "type")
+        return first({text("text", true, {}), method()});
+    if (tool == "move")
+        return first({number("x", true, -kCoord, kCoord), number("y", true, -kCoord, kCoord), method()});
+    if (tool == "look")
+        return first({number("dx", true, -kCoord, kCoord), number("dy", true, -kCoord, kCoord)});
+    if (tool == "scroll")
+        return first({number("amount", true, -kCoord, kCoord), method()});
+    if (tool == "click")
+        return first({text("button", false, {"left", "right", "middle"}), text("action", false, {"click", "down", "up"}),
+                      method()});
+    return "has unknown tool '" + tool + "' (key, type, click, move, look, scroll or wait)";
+}
+
 Json object_schema(Json properties = Json::object(), Json required = Json::array())
 {
     Json schema{{"type", "object"}, {"properties", std::move(properties)}};
@@ -222,9 +313,29 @@ void run_action(const std::string& tool, const Json& a)
     }
 }
 
-void register_tools(fastmcpp::tools::ToolManager& tm)
+void register_tools(fastmcpp::tools::ToolManager& manager)
 {
     using fastmcpp::tools::Tool;
+    // Every tool goes through here. While config.json is unreadable, only the tools that report
+    // the problem run (see config::error()).
+    struct Registrar
+    {
+        fastmcpp::tools::ToolManager& manager;
+        void register_tool(const Tool& tool) const
+        {
+            const std::string name = tool.name();
+            if (name == "ping" || name == "state")
+            {
+                manager.register_tool(tool);
+                return;
+            }
+            manager.register_tool(Tool{name, tool.input_schema(), tool.output_schema(), [tool](const Json& args) {
+                                           if (!config::error().empty())
+                                               return error_result(config::error());
+                                           return tool.invoke(args, false);
+                                       }});
+        }
+    } tm{manager};
     auto str = Json{{"type", "string"}};
     auto num = Json{{"type", "number"}};
 
@@ -250,6 +361,15 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
                                      {"foreground", GetForegroundWindow() == hwnd},
                                      {"minimized", IsIconic(hwnd) != 0},
                                      {"feed_ready", input::feed_ready()}};
+                              if (!config::error().empty())
+                                  s["config_error"] = config::error();
+                              if (!config::warnings().empty())
+                                  s["config_warnings"] = config::warnings();
+                              {
+                                  std::lock_guard<std::mutex> lock(g_input_mutex);
+                                  if (!g_input_error.empty())
+                                      s["last_input_error"] = g_input_error;
+                              }
                               return text_result(s.dump());
                           }});
 
@@ -406,10 +526,11 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
         Json(),
         [](const Json& args) -> Json {
             Json actions = args.value("actions", Json::array());
-            for (const auto& a : actions)
-                if (a.value("tool", std::string()) == "key" &&
-                    !input::valid_key(config::key_for(a.value("key", std::string()))))
-                    return error_result(unknown_key(a.value("key", std::string())) + "; nothing in the batch ran");
+            if (!actions.is_array() || actions.empty())
+                return error_result("'actions' must be a non-empty array");
+            for (std::size_t i = 0; i < actions.size(); ++i)
+                if (std::string e = check_action(actions[i]); !e.empty())
+                    return error_result("actions[" + std::to_string(i) + "] " + e + "; nothing in the batch ran");
             return enqueue_input([actions] {
                 for (const auto& a : actions)
                     run_action(a.value("tool", std::string()), a);
@@ -419,7 +540,9 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
     tm.register_tool(Tool{"wait", object_schema({{"ms", num}}, Json::array({"ms"})), Json(),
                           [](const Json& args) -> Json {
                               int ms = args.value("ms", 0);
-                              if (ms > 0 && ms <= 10000)
+                              if (ms < 0 || ms > 10000)
+                                  return error_result("ms must be between 0 and 10000");
+                              if (ms > 0)
                                   std::this_thread::sleep_for(std::chrono::milliseconds(ms));
                               return text_result("ok");
                           }});
@@ -989,7 +1112,7 @@ std::unordered_map<std::string, std::string> tool_descriptions()
         {"scroll", "Scroll the mouse wheel (positive up). Works for scrollable menus only; the "
                    "in-world hotbar does not respond, because the game reads the wheel via GameInput "
                    "which ignores injected scroll. Use number keys for hotbar slots."},
-        {"wait", "Sleep for a number of milliseconds (max 10000)."},
+        {"wait", "Sleep for 'ms' milliseconds (0-10000; other values are an error)."},
         {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
                      "running game; prefer main_menu, open_play_screen, add_server and connect_server."},
         {"add_server", "Add an external server to the Servers tab list. 'port' defaults to 19132. The default "
@@ -1007,7 +1130,9 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                   "{\"tool\":\"key|type|click|move|look|scroll|wait\", ...}. Example (fly): [{\"tool\":"
                   "\"key\",\"key\":\"jump\",\"action\":\"down\"},{\"tool\":\"wait\",\"ms\":30},{\"tool\""
                   ":\"key\",\"key\":\"jump\",\"action\":\"up\"},{\"tool\":\"wait\",\"ms\":120},{\"tool\":"
-                  "\"key\",\"key\":\"jump\",\"action\":\"down\"}]. Returns ok once queued."},
+                  "\"key\",\"key\":\"jump\",\"action\":\"down\"}]. Every action is checked before any runs "
+                  "(unknown tool, missing or mistyped field, 'ms' outside 0-10000); the error names the action "
+                  "index. Returns ok once queued."},
     };
 }
 
@@ -1033,8 +1158,13 @@ DWORD WINAPI start_server(LPVOID)
 
     auto* server = new fastmcpp::server::StreamableHttpServerWrapper(
         handler, "127.0.0.1", config::port(), "/mcp", config::auth_token());
+    // Refuse requests whose Host is not a loopback name and cross-site browser requests, so a web
+    // page cannot reach the tools through DNS rebinding.
+    fastmcpp::server::HostOriginGuardOptions guard;
+    guard.mode = fastmcpp::server::HostOriginProtectionMode::Strict;
+    server->set_host_origin_guard(guard);
     if (!server->start())
-        OutputDebugStringA("bedrock-mcp: failed to start HTTP server\n");
+        config::log("failed to start the HTTP server on 127.0.0.1:" + std::to_string(config::port()));
     return 0;
 }
 

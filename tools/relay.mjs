@@ -12,6 +12,10 @@ const EDITIONS = {
   release: { name: 'Minecraft', uri: 'minecraft:', upstream: process.env.BEDROCK_MCP_URL ?? 'http://127.0.0.1:18080/mcp' },
   preview: { name: 'Minecraft Preview', uri: 'minecraft-preview:', upstream: process.env.BEDROCK_PREVIEW_MCP_URL ?? 'http://127.0.0.1:18082/mcp' },
 };
+// Optional bearer token MCP clients must send to the relay (Authorization: Bearer <token>).
+const RELAY_TOKEN = process.env.BEDROCK_RELAY_TOKEN ?? '';
+// The payload's auth_token, forwarded upstream: BEDROCK_MCP_TOKEN, else config.json next to the injector.
+const UPSTREAM_TOKEN = process.env.BEDROCK_MCP_TOKEN ?? readPayloadToken();
 const DEFAULT_EDITION = EDITIONS[process.env.BEDROCK_EDITION] ? process.env.BEDROCK_EDITION : 'release';
 const STARTUP_GRACE_MS = 8000;
 const LAUNCH_TIMEOUT_MS = 120000;
@@ -22,6 +26,15 @@ const dataDir = join(process.env.LOCALAPPDATA ?? here, 'BedrockMCP');
 mkdirSync(dataDir, { recursive: true });
 const logFile = join(dataDir, 'relay.log');
 const toolsFile = join(dataDir, 'tools.json');
+
+function readPayloadToken() {
+  try {
+    const config = JSON.parse(readFileSync(join(dirname(INJECTOR), 'config.json'), 'utf8'));
+    return typeof config.auth_token === 'string' ? config.auth_token : '';
+  } catch {
+    return '';
+  }
+}
 
 const log = (message) => appendFileSync(logFile, `${new Date().toISOString()} ${message}\n`);
 
@@ -108,6 +121,7 @@ async function upstreamPost(edition, body, timeoutMs) {
   const state = states[edition];
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
   if (state.upstreamSession) headers['Mcp-Session-Id'] = state.upstreamSession;
+  if (UPSTREAM_TOKEN) headers.Authorization = `Bearer ${UPSTREAM_TOKEN}`;
   return fetch(EDITIONS[edition].upstream, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
 }
 
@@ -276,9 +290,37 @@ async function handle(message) {
   }
 }
 
+const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+const MAX_BODY = 10 * 1024 * 1024;
+
+// Reasons to refuse a request before it reaches a tool. A web page can send a cross-site POST
+// to 127.0.0.1 without a preflight (text/plain), and DNS rebinding can make its Host any name;
+// MCP clients send a loopback Host, no Origin (or a loopback one) and application/json.
+function refusal(req) {
+  if (!LOOPBACK_HOST.test(req.headers.host ?? '')) return [421, 'Host must be 127.0.0.1 or localhost'];
+  const origin = req.headers.origin;
+  if (origin && origin !== 'null') {
+    let host = '';
+    try {
+      host = new URL(origin).host;
+    } catch {}
+    if (!LOOPBACK_HOST.test(host)) return [403, 'cross-site requests are not allowed'];
+  } else if (origin === 'null') return [403, 'cross-site requests are not allowed'];
+  if (req.method === 'POST' && !(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json'))
+    return [415, 'Content-Type must be application/json'];
+  if (RELAY_TOKEN && req.headers.authorization !== `Bearer ${RELAY_TOKEN}`) return [401, 'Unauthorized'];
+  return null;
+}
+
 const server = createServer(async (req, res) => {
   if (!req.url?.startsWith('/mcp')) {
     res.writeHead(404).end();
+    return;
+  }
+  const refused = refusal(req);
+  if (refused) {
+    log(`refused ${req.method} from origin ${req.headers.origin ?? '-'} host ${req.headers.host ?? '-'}: ${refused[1]}`);
+    res.writeHead(refused[0], { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: refused[1] }));
     return;
   }
   if (req.method === 'DELETE') {
@@ -290,7 +332,16 @@ const server = createServer(async (req, res) => {
     return;
   }
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) {
+      res.writeHead(413).end();
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  }
   let body;
   try {
     body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
