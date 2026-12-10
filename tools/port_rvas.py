@@ -1,6 +1,10 @@
 """Carry RVAs from one Minecraft.Windows.exe build to another.
 
 usage: python port_rvas.py OLD.exe NEW.exe name=0xRVA [name=0xRVA ...]
+       python port_rvas.py OLD.exe NEW.exe --profile 1.26.70.3
+
+--profile carries every address BedrockMCP keeps for that build (src/payload/builds.hpp and the
+Conduit profile), read through profiles.py; check the result with verify_profiles.py.
 
 Each RVA is a function start, an address inside a function (a return address),
 or data referenced from code. Functions are matched by their instruction bytes
@@ -238,7 +242,17 @@ def port(old, new, name, rva):
 
 def main():
     old, new = Image(sys.argv[1]), Image(sys.argv[2])
-    wanted = [(name, int(value, 16)) for name, value in (arg.split("=") for arg in sys.argv[3:])]
+    if len(sys.argv) == 5 and sys.argv[3] == "--profile":
+        import pathlib
+
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        import profiles
+
+        wanted = [(c.name, c.rva) for c in profiles.all_checks() if c.version == sys.argv[4]]
+        if not wanted:
+            sys.exit(f"no profile {sys.argv[4]}")
+    else:
+        wanted = [(name, int(value, 16)) for name, value in (arg.split("=") for arg in sys.argv[3:])]
     old.scan_refs([rva for _, rva in wanted])
     for name, rva in wanted:
         print(port(old, new, name, rva), flush=True)

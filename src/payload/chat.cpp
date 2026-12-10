@@ -17,45 +17,15 @@
 #include <thread>
 
 #include "minecraft/compatibility.hpp"
+#include "builds.hpp"
+#include "config.hpp"
 
 namespace chat {
 namespace {
 
-// Per Minecraft.Windows.exe build; docs/porting.md records how these were found.
-// The chat screen's Enter handler (ChatScreenController::_sendChatMessage) sends text that starts
-// with '/' to the command function with the client instance, and anything else to
-// MinecraftScreenModel::sendChatMessage. The hooked tick runs on the UI thread every tick; its first
-// argument is the screen model, or a screen controller holding the model at tick_model.
-struct Target {
-    std::uintptr_t rva;
-    std::array<std::uint8_t, 16> prologue;
-};
-struct Build {
-    std::string_view version;
-    Target tick;
-    Target send_chat;
-    Target run_command;
-    std::size_t tick_model;
-};
-constexpr std::array kBuilds{
-    Build{"1.26.65.1",
-          {0x4d5c2e0, {0x55, 0x56, 0x48, 0x83, 0xec, 0x78, 0x48, 0x8d, 0x6c, 0x24, 0x70, 0x0f, 0x29, 0x75, 0xf0, 0x48}},
-          {0x2680900, {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x18}},
-          {0x683060, {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x80, 0x01, 0x00}},
-          0},
-    // Release 1.26.70.3, like Preview 1.26.70.26, no longer calls the model tick from the controllers,
-    // so it hooks the base ScreenController::tick and reads the model from controller+0xbf0.
-    Build{"1.26.70.3",
-          {0x39d7e40, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x58}},
-          {0x15ea060, {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x28}},
-          {0x77082b0, {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x80, 0x01, 0x00}},
-          0xbf0},
-    Build{"1.26.70.26",
-          {0x409cbc0, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x58}},
-          {0x17768d0, {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x58}},
-          {0x888d8b0, {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0xc0, 0x01, 0x00}},
-          0xbf0},
-};
+using builds::Chat;
+using builds::kChat;
+
 constexpr std::size_t kModelClientInstance = 0x48;
 
 using TickFn = std::uintptr_t (*)(void*, void*, void*, void*);
@@ -125,22 +95,19 @@ std::uintptr_t on_tick(void* self, void* a, void* b, void* c)
 
 void install_loop()
 {
-    const Build* build = nullptr;
-    try
-    {
-        const auto version = conduit::minecraft::requireRunningCompatibility().build;
-        for (const auto& candidate : kBuilds)
-            if (candidate.version == version)
-                build = &candidate;
-    }
-    catch (const std::exception&)
-    {
-    }
+    const std::string version = builds::running_version();
+    std::string how;
+    const Chat* build = builds::select(kChat, version, [](const Chat& c) {
+        return conduit::minecraft::matchesMainExecutableCode(c.tick.rva, c.tick.prologue) &&
+               conduit::minecraft::matchesMainExecutableCode(c.send_chat.rva, c.send_chat.prologue) &&
+               conduit::minecraft::matchesMainExecutableCode(c.run_command.rva, c.run_command.prologue);
+    }, how);
     if (!build)
     {
-        g_status = "unsupported game build; direct chat exists only for 1.26.65.1, 1.26.70.3 and 1.26.70.26";
+        g_status = "unsupported game build " + version + "; direct chat exists only for " + builds::versions(kChat);
         return;
     }
+    config::log("direct chat: " + how);
     const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     for (int attempt = 0; attempt < 600; ++attempt)
     {
