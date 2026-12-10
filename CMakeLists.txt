@@ -90,6 +90,7 @@ add_library(bedrock_mcp SHARED
     src/payload/options.cpp
     src/payload/chat.cpp
     src/payload/oreui.cpp
+    src/payload/builds.cpp
 )
 target_link_libraries(bedrock_mcp PRIVATE
     conduit

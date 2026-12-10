@@ -13,9 +13,18 @@ Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1, 1.26.70.3 
 | Packet capture | `third_party/spyglass/src/spyglass/signature.h` `kSignatures` | The `MinecraftPackets::createPacket` pattern |
 | Client reflection fields | `third_party/spyglass/src/bedrock/`, entt commit and `MINECRAFT_VERSION_*` in `CMakeLists.txt` | The client's entt version and cereal schema layouts |
 | Packet decoding | `tools/packetlog/go.mod` (gophertunnel), `capture.go` | Protocol version, capture format |
-| Live options (`options_get` live, `options_set`) | `src/payload/options.cpp` `k126651`, `k126703`, `k1267026` | `OptionRegistry::get` RVA, registry and Option layouts |
-| Direct chat (`send_chat`) | `src/payload/chat.cpp` `kBuilds` | Tick hook, chat send and command RVAs, model offsets |
-| Ore UI tools (`ore_*`, `main_menu`, `open_play_screen`, server tools) | `src/payload/oreui.cpp` `kCohtml` | `cohtml.WindowsDesktop.dll` view vtable and the view-to-context offsets; route, facet and command names in `data/gui/dist/hbui` |
+| Live options (`options_get` live, `options_set`) | `src/payload/builds.hpp` `kOptions` | `OptionRegistry::get` RVA, registry and Option layouts |
+| Direct chat (`send_chat`) | `src/payload/builds.hpp` `kChat` | Tick hook, chat send and command RVAs, model offsets |
+| Ore UI tools (`ore_*`, `main_menu`, `open_play_screen`, server tools) | `src/payload/builds.hpp` `kCohtml` | `cohtml.WindowsDesktop.dll` view vtable and the view-to-context offsets; route, facet and command names in `data/gui/dist/hbui` |
+
+## Workflow for a new build
+
+1. Copy the new `Minecraft.Windows.exe` next to the old ones and carry every address of the last profile: `python tools/port_rvas.py OLD.exe NEW.exe --profile 1.26.70.3`. It reads the addresses from `builds.hpp` and the Conduit profile, so nothing is typed by hand.
+2. Add the new entries to `src/payload/builds.hpp` (`kChat`, `kOptions`) and a Conduit profile under `third_party/conduit/src/minecraft/versions/`, confirming each carried value by a second path as described below.
+3. Check every address against the files, without the game: `python tools/verify_profiles.py C:\Users\<you>\re-inputs`. Each function address must hold the bytes the payload compares at run time, every other address must fall inside the file, and the built-in `MouseDevice::feed` patterns are searched in `.text`. `python -m unittest discover -s tools/tests` tests the parser itself.
+4. In game, `node tools/smoke.mjs` runs the read-only checks (ping, `health`, state, screenshot, `ui_screen`, `screen_stack`, `options_get`, packet capture, `chat_log`) through the relay and never launches the game; `health` names any part that is not ready and why.
+
+A build whose version has no entry but whose code is identical to a known one (a re-signed or re-packaged executable) is used automatically: direct chat and live options fall back to the first profile whose prologues all match, and `payload.log` names the profile used. Conduit still needs an exact profile.
 
 ## Release 1.26.70.3
 

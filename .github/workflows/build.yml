@@ -40,8 +40,11 @@ jobs:
         working-directory: tools/packetlog
         run: go build -trimpath -o packetlog.exe .
 
-      - name: Check the relay
-        run: node --check tools/relay.mjs
+      - name: Check the relay and the porting tools
+        run: |
+          node --check tools/relay.mjs
+          node --check tools/smoke.mjs
+          python -m unittest discover -s tools/tests -v
 
       # The runner's standalone LLVM (C:\Program Files\LLVM) lags the MSVC STL, which refuses
       # older Clang and breaks std::format; the clang-cl that ships with Visual Studio matches it.

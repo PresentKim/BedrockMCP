@@ -16,6 +16,7 @@
 #include <nlohmann/json.hpp>
 
 #include "ui.hpp"
+#include "builds.hpp"
 
 namespace oreui {
 namespace {
@@ -53,22 +54,8 @@ struct Api {
     MemberFn context_exit;
 };
 
-// cohtml.WindowsDesktop.dll shipped with Minecraft 1.26.65.1; docs/porting.md records how these were
-// found. A view (ViewImpl, vtable at view_vtable) keeps its V8 context's global handle at
-// *(*(view + 0x108) + 0x10). The game does not call into an idle view at all, so views are found by
-// their vtable pointer in heap memory. A destroyed view no longer has it, because the MSVC destructor
-// chain rewrites the vtable pointer, and views are created and destroyed on the UI thread, where
-// every script runs.
-struct CohtmlBuild {
-    std::uint32_t timestamp;
-    std::uint32_t image_size;
-    std::uint32_t view_vtable;
-    std::uint32_t advance;
-    std::array<std::uint8_t, 16> advance_prologue;
-};
-constexpr CohtmlBuild kCohtml{0x6a44068a, 0x737000, 0x604078, 0x4cf40,
-                              {0x48, 0x8b, 0xc4, 0xf2, 0x0f, 0x11, 0x48, 0x10, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54,
-                               0x41, 0x56}};
+using builds::kCohtml;
+
 constexpr std::size_t kViewAdvance = 0x30;
 constexpr std::size_t kViewScript = 0x108;
 constexpr std::size_t kScriptContext = 0x10;
@@ -118,7 +105,8 @@ std::string check_cohtml(std::uint8_t* cohtml)
     if (nt->FileHeader.TimeDateStamp != kCohtml.timestamp || nt->OptionalHeader.SizeOfImage != kCohtml.image_size ||
         vtable[kViewAdvance / 8] != cohtml + kCohtml.advance ||
         std::memcmp(cohtml + kCohtml.advance, kCohtml.advance_prologue.data(), kCohtml.advance_prologue.size()) != 0)
-        return "unknown cohtml.WindowsDesktop.dll build; Ore UI access exists only for the one shipped with 1.26.65.1";
+        return "unknown cohtml.WindowsDesktop.dll build; Ore UI access exists only for the one shipped with 1.26.65.1, "
+               "1.26.70.3 and Preview 1.26.70.26";
     g_view_vtable = reinterpret_cast<std::uintptr_t>(vtable);
     return {};
 }

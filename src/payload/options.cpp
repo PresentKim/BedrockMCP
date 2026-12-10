@@ -23,69 +23,13 @@
 #include "config.hpp"
 #include "minecraft/compatibility.hpp"
 #include "ui.hpp"
+#include "builds.hpp"
 
 namespace options {
 namespace {
 
-// OptionRegistry layout per Minecraft.Windows.exe build; docs/porting.md records how it was found.
-struct Layout {
-    std::uintptr_t get_rva;
-    std::array<std::uint8_t, 16> get_prologue;
-    std::size_t options;
-    int option_count;
-    std::size_t path;
-    std::size_t vt_save_if_needed;
-    std::size_t vt_elevate_save;
-    std::size_t option_impl;
-    std::size_t vt_load_string;
-    std::size_t impl_tag;
-    std::size_t impl_type;
-    std::size_t impl_override;
-    std::size_t impl_owner_registry;
-};
-
-constexpr Layout k126651{0x5af9150,
-                         {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd6, 0x44, 0x89, 0xc2, 0xe8, 0xb0, 0xfd, 0xff, 0xff},
-                         0x10,
-                         0x339,
-                         0x1a08,
-                         0xa8,
-                         0x118,
-                         0x8,
-                         0x20,
-                         0x188,
-                         0x1d4,
-                         0x238,
-                         0x268};
-
-constexpr Layout k1267026{0x2efdf00,
-                          {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd6, 0x44, 0x89, 0xc2, 0xe8, 0xe0, 0xfc, 0xff, 0xff},
-                          0x20,
-                          0x345,
-                          0x1a70,
-                          0xa8,
-                          0x120,
-                          0x8,
-                          0x20,
-                          0x188,
-                          0x1d4,
-                          0x238,
-                          0x268};
-
-// Release 1.26.70.3 keeps the Preview 1.26.70.26 registry layout; only get moved.
-constexpr Layout k126703{0x2a65c70,
-                         {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd6, 0x44, 0x89, 0xc2, 0xe8, 0xb0, 0xfd, 0xff, 0xff},
-                         0x20,
-                         0x345,
-                         0x1a70,
-                         0xa8,
-                         0x120,
-                         0x8,
-                         0x20,
-                         0x188,
-                         0x1d4,
-                         0x238,
-                         0x268};
+using Layout = builds::Options;
+using builds::kOptions;
 
 enum OptionType { Bool = 0, InputModeBool = 1, Float = 2, InputModeFloat = 3, String = 4, Int = 5, Enum = 6,
                   StringList = 8 };
@@ -264,23 +208,17 @@ bool value_in_range(void* option, int type, const std::string& value, std::strin
 
 void install_loop()
 {
-    const Layout* layout = nullptr;
-    try
-    {
-        const auto build = conduit::minecraft::requireRunningCompatibility().build;
-        layout = build == "1.26.65.1"    ? &k126651
-                 : build == "1.26.70.26" ? &k1267026
-                 : build == "1.26.70.3"  ? &k126703
-                                         : nullptr;
-    }
-    catch (const std::exception&)
-    {
-    }
+    const std::string version = builds::running_version();
+    std::string how;
+    const Layout* layout = builds::select(kOptions, version, [](const Layout& l) {
+        return conduit::minecraft::matchesMainExecutableCode(l.get_rva, l.get_prologue);
+    }, how);
     if (!layout)
     {
-        g_status = "unsupported game build; live options exist only for 1.26.65.1, 1.26.70.3 and 1.26.70.26";
+        g_status = "unsupported game build " + version + "; live options exist only for " + builds::versions(kOptions);
         return;
     }
+    config::log("live options: " + how);
     const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     for (int attempt = 0; attempt < 600; ++attempt)
     {

@@ -32,8 +32,8 @@
 #include "packets.hpp"
 #include "ui.hpp"
 
+#include "builds.hpp"
 #include "minecraft/compatibility.hpp"
-#include "minecraft/version.hpp"
 
 #ifndef BEDROCK_MCP_VERSION
 #define BEDROCK_MCP_VERSION "dev"
@@ -430,25 +430,8 @@ void run_action(const std::string& tool, const Json& a)
 
 std::string game_build()
 {
-    if (const auto* profile = conduit::minecraft::runningCompatibility())
-        return std::string(profile->build);
-    try
-    {
-        const auto identity = conduit::minecraft::detectRunningExecutable();
-        if (const auto* profile = conduit::minecraft::selectCompatibility(identity))
-            return std::string(profile->build);
-        if (identity.hasFileVersion)
-        {
-            const auto& v = identity.fileVersion;
-            return std::to_string(v[0]) + "." + std::to_string(v[1]) + "." + std::to_string(v[2]) + "." +
-                   std::to_string(v[3]) + " (no Conduit profile)";
-        }
-    }
-    catch (const std::exception& e)
-    {
-        return std::string("unknown (") + e.what() + ")";
-    }
-    return "unknown";
+    const std::string version = builds::running_version();
+    return conduit::minecraft::runningCompatibility() ? version : version + " (no Conduit profile)";
 }
 
 // One place that says which parts work on this build and why the others do not.
