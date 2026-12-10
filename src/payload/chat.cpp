@@ -199,4 +199,9 @@ Result send(const std::string& text)
                       "; the reply shows in chat (screenshot) and as CommandOutput or Text packets (packet_find)"};
 }
 
+std::string status()
+{
+    return g_status;
+}
+
 } // namespace chat

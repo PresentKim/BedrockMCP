@@ -11,7 +11,10 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <future>
+#include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -28,6 +31,9 @@
 #include "oreui.hpp"
 #include "packets.hpp"
 #include "ui.hpp"
+
+#include "minecraft/compatibility.hpp"
+#include "minecraft/version.hpp"
 
 #ifndef BEDROCK_MCP_VERSION
 #define BEDROCK_MCP_VERSION "dev"
@@ -102,14 +108,126 @@ void input_worker()
     }
 }
 
-Json enqueue_input(std::function<void()> task)
+constexpr std::size_t kMaxQueuedInput = 64;
+
+// The image content and coordinate note of a screenshot, or an error result.
+Json screenshot_content(const capture::Options& options, std::string& note)
 {
+    auto r = capture::screenshot(options);
+    if (!r.ok)
+    {
+        note = "screenshot: " + r.error;
+        return Json();
+    }
+    const auto n = [](int v) { return std::to_string(v); };
+    note = "image " + n(r.width) + "x" + n(r.height) + " (" + r.mime_type + ") of client " + n(r.client_width) +
+           "x" + n(r.client_height);
+    if (r.region_width != r.client_width || r.region_height != r.client_height)
+        note += ", region " + n(r.region_x) + "," + n(r.region_y) + " " + n(r.region_width) + "x" +
+                n(r.region_height);
+    note += "; for move/click: client_x = " + (r.region_x ? n(r.region_x) + " + " : std::string()) +
+            "round(image_x * " + n(r.region_width) + " / " + n(r.width) + "), client_y = " +
+            (r.region_y ? n(r.region_y) + " + " : std::string()) + "round(image_y * " + n(r.region_height) + " / " +
+            n(r.height) + ")";
+    return Json{{"type", "image"}, {"data", base64(r.png)}, {"mimeType", r.mime_type}};
+}
+
+capture::Options screenshot_options(const Json& args)
+{
+    capture::Options o;
+    o.max_width = args.value("width", o.max_width);
+    o.max_height = args.value("height", o.max_height);
+    o.jpeg = args.value("format", std::string("png")) == "jpeg";
+    o.quality = args.value("quality", o.quality);
+    if (const Json& region = args.value("region", Json()); region.is_object())
+    {
+        o.region_x = region.value("x", 0);
+        o.region_y = region.value("y", 0);
+        o.region_width = region.value("width", 0);
+        o.region_height = region.value("height", 0);
+    }
+    return o;
+}
+
+// Queue an input task. By default the call returns at once with `text`. With 'wait' true it
+// returns once the task has run; with 'screenshot_after_ms' it also waits that long after the
+// task and attaches a screenshot (JPEG, 1280x720), so one call acts and shows the result.
+Json enqueue_input(std::function<void()> task, const Json& args, const std::string& text = "ok")
+{
+    const int shot_ms = args.value("screenshot_after_ms", -1);
+    const bool wait = args.value("wait", false) || shot_ms >= 0;
+    auto done = std::make_shared<std::promise<void>>();
+    std::future<void> finished = done->get_future();
+    std::size_t queued = 0;
     {
         std::lock_guard<std::mutex> lock(g_input_mutex);
-        g_input_queue.push_back(std::move(task));
+        queued = g_input_queue.size();
+        if (queued >= kMaxQueuedInput)
+            return error_result("the input queue is full (" + std::to_string(queued) +
+                                " tasks waiting); wait for them or call input_reset");
+        g_input_queue.push_back([task = std::move(task), done] {
+            struct Signal
+            {
+                std::shared_ptr<std::promise<void>> done;
+                ~Signal() { done->set_value(); }
+            } signal{done};
+            task();
+        });
     }
     g_input_cv.notify_one();
-    return text_result("ok");
+    if (!wait)
+        return text_result(text + (queued ? " (queued behind " + std::to_string(queued) + " tasks)" : ""));
+    if (finished.wait_for(std::chrono::seconds(30)) != std::future_status::ready)
+        return error_result("the input task did not finish within 30 seconds (" + std::to_string(queued) +
+                            " tasks were ahead of it); it is still queued");
+    std::string result = text;
+    {
+        std::lock_guard<std::mutex> lock(g_input_mutex);
+        if (!g_input_error.empty())
+            result += " (last input error: " + g_input_error + ")";
+    }
+    if (shot_ms < 0)
+        return text_result(result + " (done)");
+    std::this_thread::sleep_for(std::chrono::milliseconds(std::clamp(shot_ms, 0, 5000)));
+    capture::Options options;
+    options.jpeg = true;
+    std::string note;
+    Json image = screenshot_content(options, note);
+    Json content = Json::array({Json{{"type", "text"}, {"text", result + " (done)"}}});
+    if (!image.is_null())
+        content.push_back(std::move(image));
+    content.push_back(Json{{"type", "text"}, {"text", note}});
+    return Json{{"content", std::move(content)}};
+}
+
+// Replace the first text of a result, keeping any image enqueue_input attached.
+Json with_text(Json result, const std::string& text)
+{
+    if (result.contains("content") && !result["content"].empty() && result["content"][0].value("type", "") == "text")
+        result["content"][0]["text"] = text;
+    return result;
+}
+
+void click_button(input::MouseButton button, input::Method method)
+{
+    // A button that goes down and up in the same instant is often missed by the game's UI;
+    // hold briefly so it registers.
+    input::mouse_button(button, input::KeyAction::Down, method);
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    input::mouse_button(button, input::KeyAction::Up, method);
+}
+
+void click_at(int x, int y, input::MouseButton button)
+{
+    input::move_to(x, y, input::Method::Feed);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    click_button(button, input::Method::Feed);
+}
+
+input::MouseButton button_of(const Json& args)
+{
+    const std::string b = args.value("button", std::string("left"));
+    return b == "right" ? input::MouseButton::Right : b == "middle" ? input::MouseButton::Middle : input::MouseButton::Left;
 }
 
 input::KeyAction key_action(const Json& args)
@@ -299,22 +417,181 @@ void run_action(const std::string& tool, const Json& a)
         input::scroll(a.value("amount", 0), m);
     else if (tool == "click")
     {
-        std::string b = a.value("button", "left");
-        input::MouseButton button = b == "right"    ? input::MouseButton::Right
-                                    : b == "middle" ? input::MouseButton::Middle
-                                                    : input::MouseButton::Left;
-        std::string act = a.value("action", "click");
+        const input::MouseButton button = button_of(a);
+        const std::string act = a.value("action", "click");
         if (act == "down")
             input::mouse_button(button, input::KeyAction::Down, m);
         else if (act == "up")
             input::mouse_button(button, input::KeyAction::Up, m);
         else
+            click_button(button, m);
+    }
+}
+
+std::string game_build()
+{
+    if (const auto* profile = conduit::minecraft::runningCompatibility())
+        return std::string(profile->build);
+    try
+    {
+        const auto identity = conduit::minecraft::detectRunningExecutable();
+        if (const auto* profile = conduit::minecraft::selectCompatibility(identity))
+            return std::string(profile->build);
+        if (identity.hasFileVersion)
         {
-            input::mouse_button(button, input::KeyAction::Down, m);
-            std::this_thread::sleep_for(std::chrono::milliseconds(80));
-            input::mouse_button(button, input::KeyAction::Up, m);
+            const auto& v = identity.fileVersion;
+            return std::to_string(v[0]) + "." + std::to_string(v[1]) + "." + std::to_string(v[2]) + "." +
+                   std::to_string(v[3]) + " (no Conduit profile)";
         }
     }
+    catch (const std::exception& e)
+    {
+        return std::string("unknown (") + e.what() + ")";
+    }
+    return "unknown";
+}
+
+// One place that says which parts work on this build and why the others do not.
+Json health()
+{
+    Json h{{"version", BEDROCK_MCP_VERSION},
+           {"pid", GetCurrentProcessId()},
+           {"edition", config::preview() ? "preview" : "release"},
+           {"game_build", game_build()},
+           {"window", find_game_window() != nullptr}};
+    auto part = [](bool ready, const std::string& detail) {
+        return Json{{"ready", ready}, {"detail", detail}};
+    };
+    const ui::Result json_ui = ui::status();
+    const packets::Result capture_status = packets::capture("status");
+    const std::string packets_line = capture_status.text.substr(0, capture_status.text.find('\n'));
+    h["parts"] = Json{
+        {"mouse_feed", part(input::feed_ready(), input::feed_ready() ? "MouseDevice::feed found"
+                                                                      : "waiting for the game to run MouseDevice::feed; "
+                                                                        "mouse tools need it")},
+        {"json_ui", part(json_ui.ok, json_ui.text)},
+        {"live_options", part(options::status() == "installed", options::status())},
+        {"direct_chat", part(chat::status() == "installed", chat::status())},
+        {"ore_ui", part(oreui::status() == "installed", oreui::status())},
+        {"packet_capture", part(capture_status.ok, packets_line)},
+    };
+    if (!config::error().empty())
+        h["config_error"] = config::error();
+    if (!config::warnings().empty())
+        h["config_warnings"] = config::warnings();
+    {
+        std::lock_guard<std::mutex> lock(g_input_mutex);
+        h["input_queue"] = g_input_queue.size();
+        if (!g_input_error.empty())
+            h["last_input_error"] = g_input_error;
+    }
+    std::string text = "bedrock-mcp " BEDROCK_MCP_VERSION ", " + h["edition"].get<std::string>() + " " +
+                       h["game_build"].get<std::string>() + ", pid " + std::to_string(GetCurrentProcessId()) + "\n";
+    for (const auto& [name, p] : h["parts"].items())
+        text += (p["ready"].get<bool>() ? "ready     " : "NOT READY ") + name + ": " + p["detail"].get<std::string>() + "\n";
+    if (h.contains("config_error"))
+        text += "config error: " + config::error() + "\n";
+    for (const auto& w : config::warnings())
+        text += "config warning: " + w + "\n";
+    if (h.contains("last_input_error"))
+        text += "last input error: " + h["last_input_error"].get<std::string>() + "\n";
+    text.pop_back();
+    Json result = text_result(text);
+    result["structuredContent"] = h;
+    return result;
+}
+
+// Argument documentation merged into every tool's schema at registration: a description, and
+// for whole numbers "integer" with a range. Tool-specific entries win over the common ones.
+Json common_arg_docs()
+{
+    auto integer = [](const char* description, long long lo, long long hi) {
+        return Json{{"type", "integer"}, {"minimum", lo}, {"maximum", hi}, {"description", description}};
+    };
+    constexpr long long kCoord = 32767;
+    return Json{
+        {"x", integer("Client-area x in pixels (state gives the client size; screenshot's note converts image "
+                      "pixels)", -kCoord, kCoord)},
+        {"y", integer("Client-area y in pixels", -kCoord, kCoord)},
+        {"dx", integer("Horizontal mouselook in mouse counts", -kCoord, kCoord)},
+        {"dy", integer("Vertical mouselook in mouse counts", -kCoord, kCoord)},
+        {"amount", integer("Mouse wheel notches; positive is wheel up", -1000, 1000)},
+        {"ms", integer("Milliseconds", 0, 10000)},
+        {"duration", integer("How long to hold the key, in milliseconds", 1, 10000)},
+        {"index", integer("Which match to use when several match (0 = the first)", 0, 10000)},
+        {"limit", integer("Maximum number of lines or items to return (0 = all, where the tool allows it)", 0,
+                          100000)},
+        {"max_depth", integer("Deepest control level to include", 1, 256)},
+        {"width", integer("Scale the image to fit within this width, keeping the aspect ratio (0 and height 0 = "
+                          "full size)", 0, 7680)},
+        {"height", integer("Scale the image to fit within this height, keeping the aspect ratio", 0, 4320)},
+        {"quality", integer("JPEG quality (with format jpeg)", 1, 100)},
+        {"timeout_ms", integer("How long to wait, in milliseconds", 0, 30000)},
+        {"lines", integer("Number of newest lines", 1, 10000)},
+        {"port", integer("Server port (default 19132)", 1, 65535)},
+        {"number", integer("Packet number, as packet_find lists it", 1, 9007199254740991LL)},
+        {"from", integer("First packet number", 1, 9007199254740991LL)},
+        {"to", integer("Last packet number", 1, 9007199254740991LL)},
+        {"after", integer("Packet number to continue after (the 'next' or error message gives it)", 0,
+                          9007199254740991LL)},
+        {"last", integer("Only the newest N matches", 1, 100000)},
+        {"max_json", integer("Truncate each packet's JSON to this many characters, 0 for no limit", 0, 10000000)},
+        {"max_hex", integer("Bytes of the body to dump, 0 for all", 0, 10000000)},
+        {"key", Json{{"description", "Key name (a, 1, space, enter, escape, tab, f1, arrowup, numpad0, vk:0x41) or a "
+                                     "configured action (forward, back, left, right, jump, sneak, sprint, chat, "
+                                     "command, inventory, drop, pause)"}}},
+        {"text", Json{{"description", "Text to match or type, as the tool's description says"}}},
+        {"message", Json{{"description", "Chat message, or a /command"}}},
+        {"filter", Json{{"description", "Keep only entries whose name or text contains this"}}},
+        {"format", Json{{"description", "png (default, lossless) or jpeg (several times smaller)"}}},
+        {"region", Json{{"description", "Only this rect of the client area, in client pixels"}}},
+        {"wait", Json{{"type", "boolean"},
+                      {"description", "Return after the action has run instead of when it is queued (default false)"}}},
+        {"screenshot_after_ms",
+         integer("Wait for the action, then this many more milliseconds, and attach a JPEG screenshot of the "
+                 "result", 0, 5000)},
+    };
+}
+
+// Tools whose action runs on the input queue; they take 'wait' and 'screenshot_after_ms'.
+bool is_input_tool(const std::string& name)
+{
+    static const std::set<std::string> names{"key",   "hold_key", "type",  "chat",     "click",    "move",
+                                             "look",  "scroll",   "batch", "ui_click", "ore_click", "click_text"};
+    return names.count(name) != 0;
+}
+
+Json document_schema(const std::string& tool, Json schema)
+{
+    static const Json docs = common_arg_docs();
+    if (!schema.contains("properties") || !schema["properties"].is_object())
+        schema["properties"] = Json::object();
+    Json& props = schema["properties"];
+    if (is_input_tool(tool))
+    {
+        props["wait"] = Json::object();
+        props["screenshot_after_ms"] = Json::object();
+    }
+    for (auto& [name, prop] : props.items())
+    {
+        auto doc = docs.find(name);
+        if (doc == docs.end())
+            continue;
+        // Type and range apply only to untyped or number-typed arguments, so a string 'key' or
+        // 'id' keeps its type; a description is added where the tool has none.
+        const bool numeric = !prop.contains("type") || prop["type"] == "number" || prop["type"] == "integer";
+        for (auto& [field, value] : doc->items())
+        {
+            if (field == "type" || field == "minimum" || field == "maximum")
+            {
+                if (numeric)
+                    prop[field] = value;
+            }
+            else if (!prop.contains(field))
+                prop[field] = value;
+        }
+    }
+    return schema;
 }
 
 void register_tools(fastmcpp::tools::ToolManager& manager)
@@ -328,12 +605,14 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
         void register_tool(const Tool& tool) const
         {
             const std::string name = tool.name();
-            if (name == "ping" || name == "state")
+            Json schema = document_schema(name, tool.input_schema());
+            if (name == "ping" || name == "state" || name == "health")
             {
-                manager.register_tool(tool);
+                manager.register_tool(Tool{name, schema, tool.output_schema(),
+                                           [tool](const Json& args) { return tool.invoke(args, false); }});
                 return;
             }
-            manager.register_tool(Tool{name, tool.input_schema(), tool.output_schema(), [tool](const Json& args) {
+            manager.register_tool(Tool{name, schema, tool.output_schema(), [tool](const Json& args) {
                                            if (!config::error().empty())
                                                return error_result(config::error());
                                            return tool.invoke(args, false);
@@ -374,27 +653,53 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                                   if (!g_input_error.empty())
                                       s["last_input_error"] = g_input_error;
                               }
-                              return text_result(s.dump());
+                              Json result = text_result(s.dump());
+                              result["structuredContent"] = s;
+                              return result;
+                          }});
+
+    tm.register_tool(Tool{"health", object_schema(), Json(), [](const Json&) { return health(); }});
+
+    tm.register_tool(Tool{"input_reset", object_schema(), Json(), [](const Json&) -> Json {
+                              std::size_t dropped = 0;
+                              {
+                                  std::lock_guard<std::mutex> lock(g_input_mutex);
+                                  dropped = g_input_queue.size();
+                                  g_input_queue.clear();
+                                  g_input_error.clear();
+                              }
+                              // Release on the input thread, after whatever task is running now.
+                              auto released = std::make_shared<std::promise<int>>();
+                              std::future<int> count = released->get_future();
+                              {
+                                  std::lock_guard<std::mutex> lock(g_input_mutex);
+                                  g_input_queue.push_back([released] { released->set_value(input::release_all()); });
+                              }
+                              g_input_cv.notify_one();
+                              if (count.wait_for(std::chrono::seconds(15)) != std::future_status::ready)
+                                  return error_result("dropped " + std::to_string(dropped) +
+                                                      " queued tasks, but the running task did not finish within 15 "
+                                                      "seconds; call input_reset again");
+                              return text_result("dropped " + std::to_string(dropped) + " queued tasks and released " +
+                                                 std::to_string(count.get()) + " held keys or buttons");
                           }});
 
     tm.register_tool(Tool{
-        "screenshot", object_schema({{"width", num}, {"height", num}}), Json(),
+        "screenshot",
+        object_schema({{"width", num},
+                       {"height", num},
+                       {"format", Json{{"type", "string"}, {"enum", Json::array({"png", "jpeg"})}}},
+                       {"quality", num},
+                       {"region", Json{{"type", "object"},
+                                       {"properties", {{"x", num}, {"y", num}, {"width", num}, {"height", num}}},
+                                       {"required", Json::array({"x", "y", "width", "height"})}}}}),
+        Json(),
         [](const Json& args) -> Json {
-            int w = args.value("width", 1280);
-            int h = args.value("height", 720);
-            auto r = capture::screenshot(w, h);
-            if (!r.ok)
-                return error_result("screenshot: " + r.error);
-            std::string map = "image " + std::to_string(r.width) + "x" + std::to_string(r.height) +
-                              " of client " + std::to_string(r.client_width) + "x" +
-                              std::to_string(r.client_height) + "; for move/click: client_x = round(image_x * " +
-                              std::to_string(r.client_width) + " / " + std::to_string(r.width) +
-                              "), client_y = round(image_y * " + std::to_string(r.client_height) + " / " +
-                              std::to_string(r.height) + ")";
-            return Json{{"content", Json::array({Json{{"type", "image"},
-                                                      {"data", base64(r.png)},
-                                                      {"mimeType", "image/png"}},
-                                                 Json{{"type", "text"}, {"text", map}}})}};
+            std::string note;
+            Json image = screenshot_content(screenshot_options(args), note);
+            if (image.is_null())
+                return error_result(note);
+            return Json{{"content", Json::array({std::move(image), Json{{"type", "text"}, {"text", note}}})}};
         }});
 
     tm.register_tool(Tool{
@@ -411,7 +716,7 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                 return error_result(unknown_key(args.value("key", std::string())));
             input::KeyAction act = key_action(args);
             input::Method m = method_of(args);
-            return enqueue_input([=] { input::send_key(name, act, m); });
+            return enqueue_input([=] { input::send_key(name, act, m); }, args);
         }});
 
     tm.register_tool(Tool{
@@ -425,15 +730,13 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                 return error_result(unknown_key(args.value("key", std::string())));
             input::Method m = method_of(args);
             int ms = args.value("duration", 0);
-            if (ms < 1)
-                ms = 1;
-            if (ms > 10000)
-                ms = 10000;
+            if (ms < 1 || ms > 10000)
+                return error_result("duration must be between 1 and 10000 ms");
             return enqueue_input([=] {
                 input::send_key(name, input::KeyAction::Down, m);
                 std::this_thread::sleep_for(std::chrono::milliseconds(ms));
                 input::send_key(name, input::KeyAction::Up, m);
-            });
+            }, args);
         }});
 
     tm.register_tool(Tool{"type", object_schema({{"text", str}, {"method", method_prop()}},
@@ -442,24 +745,39 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                           [](const Json& args) -> Json {
                               std::string text = args.value("text", std::string());
                               input::Method m = method_of(args);
-                              return enqueue_input([=] { input::type_text(text, m); });
+                              return enqueue_input([=] { input::type_text(text, m); }, args);
                           }});
 
     tm.register_tool(Tool{
-        "chat", object_schema({{"message", str}, {"method", method_prop()}},
-                              Json::array({"message"})),
+        "chat",
+        object_schema({{"message", str},
+                       {"via", Json{{"type", "string"}, {"enum", Json::array({"auto", "direct", "keyboard"})}}},
+                       {"method", method_prop()}},
+                      Json::array({"message"})),
         Json(),
         [](const Json& args) -> Json {
             input::Method m = method_of(args);
             std::string msg = args.value("message", std::string());
+            const std::string via = args.value("via", std::string("auto"));
+            std::string direct_error;
+            if (via != "keyboard")
+            {
+                chat::Result r = chat::send(msg);
+                if (r.ok || via == "direct")
+                    return r.ok ? text_result(r.text + " (direct)") : error_result(r.text);
+                direct_error = r.text;
+            }
             std::string chat_key = config::key_for("chat");
-            return enqueue_input([=] {
+            Json queued = enqueue_input([=] {
                 input::send_key(chat_key, input::KeyAction::Press, m);
                 std::this_thread::sleep_for(std::chrono::milliseconds(120));
                 input::type_text(msg, m);
                 std::this_thread::sleep_for(std::chrono::milliseconds(60));
                 input::send_key("enter", input::KeyAction::Press, m);
-            });
+            }, args, "typed into the chat screen");
+            return direct_error.empty() || queued.value("isError", false)
+                       ? queued
+                       : with_text(queued, "typed into the chat screen (direct chat unavailable: " + direct_error + ")");
         }});
 
     tm.register_tool(Tool{
@@ -471,10 +789,7 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                        {"method", method_prop()}}),
         Json(),
         [](const Json& args) -> Json {
-            std::string b = args.value("button", "left");
-            input::MouseButton button = b == "right"    ? input::MouseButton::Right
-                                        : b == "middle" ? input::MouseButton::Middle
-                                                        : input::MouseButton::Left;
+            const input::MouseButton button = button_of(args);
             input::Method m = method_of(args);
             std::string a = args.value("action", "click");
             return enqueue_input([=] {
@@ -483,14 +798,8 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                 else if (a == "up")
                     input::mouse_button(button, input::KeyAction::Up, m);
                 else
-                {
-                    // A button that goes down and up in the same instant is often
-                    // missed by the game's UI; hold briefly so it registers.
-                    input::mouse_button(button, input::KeyAction::Down, m);
-                    std::this_thread::sleep_for(std::chrono::milliseconds(80));
-                    input::mouse_button(button, input::KeyAction::Up, m);
-                }
-            });
+                    click_button(button, m);
+            }, args);
         }});
 
     tm.register_tool(Tool{
@@ -500,7 +809,7 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
         [](const Json& args) -> Json {
             int x = args.value("x", 0), y = args.value("y", 0);
             input::Method m = method_of(args);
-            return enqueue_input([=] { input::move_to(x, y, m); });
+            return enqueue_input([=] { input::move_to(x, y, m); }, args);
         }});
 
     tm.register_tool(Tool{
@@ -511,7 +820,7 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
             if (!input::feed_ready())
                 return error_result("feed is not ready yet (see state); retry in a few seconds");
             int dx = args.value("dx", 0), dy = args.value("dy", 0);
-            return enqueue_input([=] { input::move_relative(dx, dy); });
+            return enqueue_input([=] { input::move_relative(dx, dy); }, args);
         }});
 
     tm.register_tool(Tool{"scroll", object_schema({{"amount", num}, {"method", method_prop()}},
@@ -520,7 +829,7 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                           [](const Json& args) -> Json {
                               int amount = args.value("amount", 0);
                               input::Method m = method_of(args);
-                              return enqueue_input([=] { input::scroll(amount, m); });
+                              return enqueue_input([=] { input::scroll(amount, m); }, args);
                           }});
 
     tm.register_tool(Tool{
@@ -538,7 +847,7 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
             return enqueue_input([actions] {
                 for (const auto& a : actions)
                     run_action(a.value("tool", std::string()), a);
-            });
+            }, args);
         }});
 
     tm.register_tool(Tool{"wait", object_schema({{"ms", num}}, Json::array({"ms"})), Json(),
@@ -640,18 +949,9 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
             ui::Target target = ui::find(args.value("name", std::string()), args.value("index", 0));
             if (!target.ok)
                 return error_result(target.text);
-            input::MouseButton button =
-                args.value("button", std::string("left")) == "right" ? input::MouseButton::Right
-                                                                      : input::MouseButton::Left;
+            const input::MouseButton button = button_of(args);
             const int x = target.x, y = target.y;
-            enqueue_input([=] {
-                input::move_to(x, y, input::Method::Feed);
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
-                input::mouse_button(button, input::KeyAction::Down, input::Method::Feed);
-                std::this_thread::sleep_for(std::chrono::milliseconds(80));
-                input::mouse_button(button, input::KeyAction::Up, input::Method::Feed);
-            });
-            return text_result(target.text);
+            return enqueue_input([=] { click_at(x, y, button); }, args, target.text);
         }});
 
     tm.register_tool(Tool{
@@ -811,6 +1111,13 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                                                            "fields", "max_json", "reveal_secrets"})));
                           }});
 
+    tm.register_tool(Tool{"chat_log", object_schema({{"after", num}, {"last", num}}), Json(),
+                          [packet_json, flags_of](const Json& args) {
+                              auto flags = flags_of(args, {"after"});
+                              flags.emplace_back("last", std::to_string(args.value("last", 30)));
+                              return packet_json(packets::run("chat", flags));
+                          }});
+
     tm.register_tool(Tool{"packet_failures", object_schema(), Json(),
                           [packet_json](const Json&) { return packet_json(packets::run("failures", {})); }});
 
@@ -901,23 +1208,49 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
             oreui::Element target = oreui::find(text, selector, args.value("index", 0), rc.right, rc.bottom);
             if (!target.ok)
                 return error_result(target.text);
-            input::MouseButton button = args.value("button", std::string("left")) == "right" ? input::MouseButton::Right
-                                                                                               : input::MouseButton::Left;
+            const input::MouseButton button = button_of(args);
             const int x = target.x, y = target.y;
-            enqueue_input([=] {
-                input::move_to(x, y, input::Method::Feed);
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
-                input::mouse_button(button, input::KeyAction::Down, input::Method::Feed);
-                std::this_thread::sleep_for(std::chrono::milliseconds(80));
-                input::mouse_button(button, input::KeyAction::Up, input::Method::Feed);
-            });
-            if (!target.field)
-                return text_result("clicked " + target.text);
+            Json queued = enqueue_input([=] { click_at(x, y, button); }, args, "clicked " + target.text);
+            if (!target.field || queued.value("isError", false))
+                return queued;
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
             oreui::Element focused = oreui::find(text, selector, args.value("index", 0), rc.right, rc.bottom, true);
-            return text_result("clicked " + target.text +
-                               (focused.ok ? "; the text field has focus, so 'type' writes into it"
-                                           : "; could not focus the text field: " + focused.text));
+            return with_text(queued, "clicked " + target.text +
+                                         (focused.ok ? "; the text field has focus, so 'type' writes into it"
+                                                     : "; could not focus the text field: " + focused.text));
+        }});
+
+    tm.register_tool(Tool{
+        "click_text",
+        object_schema({{"text", str},
+                       {"index", num},
+                       {"button", Json{{"type", "string"}, {"enum", Json::array({"left", "right"})}}}},
+                      Json::array({"text"})),
+        Json(),
+        [](const Json& args) -> Json {
+            if (!input::feed_ready())
+                return error_result("feed is not ready yet (see state); retry in a few seconds");
+            const std::string text = args.value("text", std::string());
+            if (text.empty())
+                return error_result("text is required");
+            const int index = args.value("index", 0);
+            RECT rc{};
+            if (HWND hwnd = find_game_window())
+                GetClientRect(hwnd, &rc);
+            const input::MouseButton button = button_of(args);
+            oreui::Element element = oreui::find(text, "", index, rc.right, rc.bottom);
+            if (element.ok)
+            {
+                const int x = element.x, y = element.y;
+                return enqueue_input([=] { click_at(x, y, button); }, args, "clicked Ore UI " + element.text);
+            }
+            ui::Target control = ui::find(text, index);
+            if (control.ok)
+            {
+                const int x = control.x, y = control.y;
+                return enqueue_input([=] { click_at(x, y, button); }, args, "clicked JSON UI " + control.text);
+            }
+            return error_result("nothing to click: Ore UI: " + element.text + "; JSON UI: " + control.text);
         }});
 
     tm.register_tool(Tool{"ore_navigate", object_schema({{"route", str}, {"replace", boolean}}, Json::array({"route"})),
@@ -953,7 +1286,22 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
 std::unordered_map<std::string, std::string> tool_descriptions()
 {
     return {
-        {"ping", "Check that the MCP server inside Minecraft is alive"},
+        {"ping", "Check that the MCP server inside Minecraft is alive; returns the pid and payload version"},
+        {"health", "Which parts work on this game build and why the others do not: payload version, edition, "
+                   "game build, and for mouse feed, JSON UI (Conduit), live options, direct chat, Ore UI and "
+                   "packet capture whether each is ready, plus config errors and warnings and the input queue. "
+                   "Call it first when a tool reports something unavailable. Also returns structuredContent."},
+        {"input_reset", "Drop every queued input task and release keys and mouse buttons that a 'down' action left "
+                        "pressed. Use it when movement keeps going, a key seems stuck, or the queue is full."},
+        {"click_text", "Click the first visible element whose text or name matches 'text', looking in Ore UI "
+                       "views first (text, as ore_click) and then in legacy JSON UI controls (name, as ui_click). "
+                       "'index' picks among several matches. Needs feed_ready. Use it when you do not know which "
+                       "UI system the screen uses."},
+        {"chat_log", "Chat, system messages and command output from the packet capture, one line each: '#number "
+                     "+seconds dir [type] source: message (parameters)' and '[command ok|error] message "
+                     "(parameters)'. 'last' newest lines (default 30); 'after' a packet number to read only newer "
+                     "ones; the last line gives the 'after' for the next call. Use it to read command results "
+                     "without a screenshot. Needs packet capture."},
         {"state", "Report window title, client size, focus state, and feed_ready. "
                   "feed_ready must be true before mouse (feed) works; it turns true a moment after "
                   "the game first runs MouseDevice::feed (the game decrypts it on first use)."},
@@ -1096,7 +1444,10 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                        "(default 1280x720, keeps aspect, never upscales; use width:0,height:0 for full "
                        "size). Works without focus. The image is the client area (no title bar); the "
                        "result's text line gives the exact formula to map image coordinates to "
-                       "move/click client coordinates."},
+                       "move/click client coordinates. 'format' jpeg (with 'quality', default 80) is several "
+                       "times smaller than png; 'region' {x,y,width,height} in client pixels captures only that "
+                       "rect, for reading small text. Input tools take 'screenshot_after_ms' to act and look in "
+                       "one call."},
         {"key", "Press a key by name or configured action (e.g. 'forward','chat','w'; press/down/up). "
                 "Keyboard uses PostMessage and works WITHOUT focus, in menus and in-world (movement). "
                 "'left'/'right' are the strafe actions (a/d); use 'arrowleft'/'arrowright' for arrow keys. "
@@ -1106,11 +1457,14 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                      "To hold several keys at once, use 'batch' instead."},
         {"type", "Type a Unicode string into the focused text field. Keyboard, works without window focus. "
                  "An Ore UI text field must be focused first: click it with ore_click, which focuses it."},
-        {"chat", "Open chat, type a message and send it (keyboard, no focus needed)."},
+        {"chat", "Send a chat message or /command. 'via' auto (default) uses direct chat (as send_chat) where this "
+                 "build supports it and otherwise opens chat and types (keyboard, no focus needed); 'direct' or "
+                 "'keyboard' forces one. Read replies and command output with chat_log."},
         {"click", "Mouse button (left/right/middle; click/down/up). IMPORTANT: the game reads mouse "
                   "buttons via GameInput and IGNORES 'post' clicks - use method 'feed' for "
                   "clicks that register. The click lands at the last 'move' position. Needs feed_ready. "
-                  "Input is applied asynchronously in FIFO order, so 'ok' means queued; after a click "
+                  "Input is applied asynchronously in FIFO order, so 'ok' means queued (pass 'wait' or "
+                  "'screenshot_after_ms' to return after it ran); after a click "
                   "that triggers a heavy transition, wait then re-check with screenshot/state, do not "
                   "retry."},
         {"move", "Move the mouse to client (x,y). Use method 'feed' to position without focus; the "

@@ -180,3 +180,26 @@ func TestHidesIdentityTokens(t *testing.T) {
 		t.Fatalf("reveal_secrets did not show the packet:\n%s", shown.String())
 	}
 }
+
+func TestChatListsMessagesAndCommandOutput(t *testing.T) {
+	c := writeCapture(t, []fakePacket{
+		{pk: &packet.Text{TextType: packet.TextTypeChat, SourceName: "Steve", Message: "hello"}},
+		{pk: &packet.SetTime{Time: 5}},
+		{pk: &packet.CommandOutput{OutputType: 3, SuccessCount: 1, OutputMessages: []protocol.CommandOutputMessage{{Success: true, Message: "commands.time.set", Parameters: []string{"1000"}}}}},
+	})
+	var all, later bytes.Buffer
+	if err := runChat(&all, c, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	out := all.String()
+	if !strings.Contains(out, "[chat] Steve: hello") || !strings.Contains(out, "[command ok] commands.time.set (1000)") ||
+		!strings.Contains(out, "next: after=3") {
+		t.Fatalf("chat output:\n%s", out)
+	}
+	if err := runChat(&later, c, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(later.String(), "hello") {
+		t.Fatalf("after=1 still lists packet 1:\n%s", later.String())
+	}
+}

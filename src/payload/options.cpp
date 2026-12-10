@@ -485,4 +485,9 @@ Result set(const std::string& key, const std::string& value)
     return {true, key + ": " + before + " changed to " + after + "; save requested"};
 }
 
+std::string status()
+{
+    return g_status;
+}
+
 } // namespace options

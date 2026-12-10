@@ -52,6 +52,12 @@ func main() {
 		exit(runGet(os.Stdout, c, *number, *maxHex, *reveal))
 	case "wait":
 		exit(runWait(c, f, *after, time.Duration(*timeout)*time.Millisecond, p))
+	case "chat":
+		start := uint64(0)
+		if *after > 0 {
+			start = uint64(*after)
+		}
+		exit(runChat(os.Stdout, c, start, *last))
 	case "failures":
 		exit(runFailures(c))
 	case "packs":
@@ -65,7 +71,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: packetlog info|count|find|get|wait|failures|packs [flags]; run with -h after a command for flags")
+	fmt.Fprintln(os.Stderr, "usage: packetlog info|count|find|get|wait|chat|failures|packs [flags]; run with -h after a command for flags")
 	os.Exit(2)
 }
 

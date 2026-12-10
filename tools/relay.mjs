@@ -22,6 +22,8 @@ const RELAY_TOKEN = process.env.BEDROCK_RELAY_TOKEN ?? '';
 // The payload's auth_token, forwarded upstream: BEDROCK_MCP_TOKEN, else config.json next to the injector.
 const UPSTREAM_TOKEN = process.env.BEDROCK_MCP_TOKEN ?? readPayloadToken();
 const DEFAULT_EDITION = EDITIONS[process.env.BEDROCK_EDITION] ? process.env.BEDROCK_EDITION : 'release';
+// BEDROCK_RELAY_AUTOLAUNCH=0: never start the game on a tool call; only game_status with launch true does.
+const AUTOLAUNCH = process.env.BEDROCK_RELAY_AUTOLAUNCH !== '0';
 const STARTUP_GRACE_MS = 8000;
 const LAUNCH_TIMEOUT_MS = 120000;
 const CALL_WAIT_MS = 20000;
@@ -51,14 +53,22 @@ const EDITION_PROPERTY = {
 
 const STATUS_TOOL = {
   name: 'game_status',
-  description: 'Report whether Minecraft is running and whether the bedrock-mcp payload is injected and answering. Calling it launches Minecraft when it is not running.',
-  inputSchema: { type: 'object', properties: { edition: EDITION_PROPERTY } },
+  description: 'Report whether Minecraft is running and whether the bedrock-mcp payload is injected and answering, and once it answers, the payload health (version, game build, which parts are ready). It launches Minecraft only when "launch" is true.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      edition: EDITION_PROPERTY,
+      launch: { type: 'boolean', description: 'Start the game if it is not running (default false).' },
+    },
+  },
 };
 
 const INSTRUCTIONS = [
   'This server is a relay that keeps Minecraft (Windows, GDK) reachable.',
   'When a tool returns an error that says Minecraft is starting or the payload is being injected, wait the suggested number of seconds and call the same tool again.',
-  'The relay launches Minecraft by itself when it is not running, and injects the payload automatically.',
+  AUTOLAUNCH
+    ? 'The relay launches Minecraft by itself when a tool is called while it is not running, and injects the payload automatically.'
+    : 'The relay does not launch Minecraft by itself; call game_status with launch true to start it. It injects the payload automatically.',
   `Every tool takes an optional "edition": "release" for Minecraft, "preview" for Minecraft Preview (default "${DEFAULT_EDITION}"). Both can run at once.`,
 ].join(' ');
 
@@ -227,7 +237,9 @@ function describeState(edition) {
     case 'ready':
       return { ready: true, text: `${name} is running (pid ${state.pid}) and the bedrock-mcp payload is answering.` };
     case 'stopped':
-      return { ready: false, retry: 30, text: `${name} is not running. The relay is launching it now.` };
+      return AUTOLAUNCH || state.launchedAt
+        ? { ready: false, retry: 30, text: `${name} is not running. The relay is launching it now.` }
+        : { ready: false, retry: 0, text: `${name} is not running, and the relay does not start it on its own (BEDROCK_RELAY_AUTOLAUNCH=0). Ask the user, then call game_status with launch true.` };
     case 'launching':
       return { ready: false, retry: 15, text: `${name} is launching (${since(state.launchedAt)}s since launch). It usually reaches the title screen within a minute.` };
     case 'starting':
@@ -242,7 +254,10 @@ function describeState(edition) {
 async function waitForReady(edition) {
   const deadline = Date.now() + CALL_WAIT_MS;
   while (states[edition].phase !== 'ready' && Date.now() < deadline) {
-    if (states[edition].phase === 'stopped') launchGame(edition);
+    if (states[edition].phase === 'stopped') {
+      if (!AUTOLAUNCH) break;
+      launchGame(edition);
+    }
     await new Promise((r) => setTimeout(r, 500));
   }
   return describeState(edition);
@@ -254,12 +269,19 @@ async function callTool(params) {
   const { edition = DEFAULT_EDITION, ...args } = params?.arguments ?? {};
   if (!EDITIONS[edition]) return textResult(`Unknown edition "${edition}". Use one of: ${Object.keys(EDITIONS).join(', ')}.`, true);
   if (params?.name === STATUS_TOOL.name) {
-    if (states[edition].phase === 'stopped') launchGame(edition);
+    if (states[edition].phase === 'stopped' && args.launch === true) launchGame(edition);
     const status = describeState(edition);
-    return textResult(status.ready ? status.text : `${status.text} Call game_status again in about ${status.retry} seconds.`);
+    if (!status.ready) return textResult(status.retry ? `${status.text} Call game_status again in about ${status.retry} seconds.` : status.text);
+    try {
+      const health = await upstreamRequest(edition, 'tools/call', { name: 'health', arguments: {} }, 10000);
+      const text = health.result?.content?.find((c) => c.type === 'text')?.text;
+      return textResult(text ? `${status.text}\n${text}` : status.text);
+    } catch {
+      return textResult(status.text);
+    }
   }
   const status = await waitForReady(edition);
-  if (!status.ready) return textResult(`${status.text} Call ${params?.name} again in about ${status.retry} seconds.`, true);
+  if (!status.ready) return textResult(status.retry ? `${status.text} Call ${params?.name} again in about ${status.retry} seconds.` : status.text, true);
   try {
     const reply = await upstreamRequest(edition, 'tools/call', { ...params, arguments: args });
     if (reply.error) return textResult(`bedrock-mcp error: ${reply.error.message ?? JSON.stringify(reply.error)}`, true);

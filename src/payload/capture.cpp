@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -50,20 +51,38 @@ Result err(const std::string& msg)
     return {false, {}, msg};
 }
 
-std::string encode_source(IWICImagingFactory* factory, IWICBitmapSource* src)
+std::string encode_source(IWICImagingFactory* factory, IWICBitmapSource* src, const Options& o)
 {
     ComPtr<IStream> stream;
     if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)))
         return {};
 
     ComPtr<IWICBitmapEncoder> encoder;
-    if (FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)))
+    if (FAILED(factory->CreateEncoder(o.jpeg ? GUID_ContainerFormatJpeg : GUID_ContainerFormatPng, nullptr,
+                                      &encoder)))
         return {};
     encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache);
 
     ComPtr<IWICBitmapFrameEncode> frame;
     ComPtr<IPropertyBag2> props;
     encoder->CreateNewFrame(&frame, &props);
+    ComPtr<IWICFormatConverter> converter;
+    if (o.jpeg)
+    {
+        PROPBAG2 option{};
+        option.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
+        VARIANT value;
+        VariantInit(&value);
+        value.vt = VT_R4;
+        value.fltVal = static_cast<float>(o.quality < 1 ? 1 : o.quality > 100 ? 100 : o.quality) / 100.0f;
+        props->Write(1, &option, &value);
+        // The JPEG encoder takes 24-bit BGR, not the captured 32-bit BGRA.
+        if (FAILED(factory->CreateFormatConverter(&converter)) ||
+            FAILED(converter->Initialize(src, GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                         WICBitmapPaletteTypeCustom)))
+            return {};
+        src = converter.Get();
+    }
     frame->Initialize(props.Get());
     if (FAILED(frame->WriteSource(src, nullptr)))
         return {};
@@ -81,8 +100,22 @@ std::string encode_source(IWICImagingFactory* factory, IWICBitmapSource* src)
 }
 
 Result encode(BYTE* bgra, UINT pitch, UINT img_w, UINT img_h, WICRect crop, int client_w,
-              int client_h, int max_width, int max_height, const Painter& paint)
+              int client_h, const Options& o, const Painter& paint)
 {
+    const int max_width = o.max_width, max_height = o.max_height;
+    // Narrow the client crop to the requested region (client pixels map 1:1 to the crop).
+    WICRect region{0, 0, client_w, client_h};
+    if (o.region_width > 0 && o.region_height > 0)
+    {
+        const int x0 = o.region_x < 0 ? 0 : o.region_x, y0 = o.region_y < 0 ? 0 : o.region_y;
+        const int x1 = o.region_x + o.region_width > client_w ? client_w : o.region_x + o.region_width;
+        const int y1 = o.region_y + o.region_height > client_h ? client_h : o.region_y + o.region_height;
+        if (x1 <= x0 || y1 <= y0)
+            return err("the region is outside the client area (" + std::to_string(client_w) + "x" +
+                       std::to_string(client_h) + ")");
+        region = WICRect{x0, y0, x1 - x0, y1 - y0};
+        crop = WICRect{crop.X + x0, crop.Y + y0, region.Width, region.Height};
+    }
     UINT crop_w = static_cast<UINT>(crop.Width), crop_h = static_cast<UINT>(crop.Height);
 
     std::vector<BYTE> painted;
@@ -141,13 +174,18 @@ Result encode(BYTE* bgra, UINT pitch, UINT img_w, UINT img_h, WICRect crop, int 
                                                  WICBitmapInterpolationModeFant)))
                     src = scaler.Get();
             }
-            png = encode_source(factory.Get(), src);
+            png = encode_source(factory.Get(), src, o);
         }
     }
 
     if (png.empty())
-        return err("PNG encoding failed");
+        return err(o.jpeg ? "JPEG encoding failed" : "PNG encoding failed");
     Result r{true, std::move(png), {}};
+    r.region_x = region.X;
+    r.region_y = region.Y;
+    r.region_width = region.Width;
+    r.region_height = region.Height;
+    r.mime_type = o.jpeg ? "image/jpeg" : "image/png";
     r.width = static_cast<int>(out_w);
     r.height = static_cast<int>(out_h);
     r.client_width = client_w;
@@ -155,7 +193,7 @@ Result encode(BYTE* bgra, UINT pitch, UINT img_w, UINT img_h, WICRect crop, int 
     return r;
 }
 
-Result capture_wgc(HWND hwnd, int max_width, int max_height, const Painter& paint)
+Result capture_wgc(HWND hwnd, const Options& o, const Painter& paint)
 {
     try
     {
@@ -261,7 +299,7 @@ Result capture_wgc(HWND hwnd, int max_width, int max_height, const Painter& pain
         WICRect crop{0, static_cast<INT>(img_h) - client_h, client_w, client_h};
 
         Result r = encode(static_cast<BYTE*>(mapped.pData), mapped.RowPitch, img_w, img_h, crop,
-                          client_w, client_h, max_width, max_height, paint);
+                          client_w, client_h, o, paint);
 
         context->Unmap(staging.Get(), 0);
         session.Close();
@@ -278,7 +316,7 @@ Result capture_wgc(HWND hwnd, int max_width, int max_height, const Painter& pain
     }
 }
 
-Result capture_swapchain(HWND hwnd, int max_width, int max_height, const Painter& paint)
+Result capture_swapchain(HWND hwnd, const Options& o, const Painter& paint)
 {
     swapchain_capture::Frame frame;
     std::string error;
@@ -294,7 +332,7 @@ Result capture_swapchain(HWND hwnd, int max_width, int max_height, const Painter
     {
         ensure_apartment();
         return encode(frame.bgra.data(), frame.width * 4, frame.width, frame.height, whole,
-                      client_w, client_h, max_width, max_height, paint);
+                      client_w, client_h, o, paint);
     }
     catch (const winrt::hresult_error& e)
     {
@@ -306,6 +344,14 @@ Result capture_swapchain(HWND hwnd, int max_width, int max_height, const Painter
 
 Result screenshot(int max_width, int max_height, const Painter& paint)
 {
+    Options o;
+    o.max_width = max_width;
+    o.max_height = max_height;
+    return screenshot(o, paint);
+}
+
+Result screenshot(const Options& o, const Painter& paint)
+{
     // WGC device/session creation is not safe to run concurrently from several
     // HTTP worker threads; serialize so overlapping requests cannot deadlock.
     static std::mutex capture_mutex;
@@ -315,10 +361,10 @@ Result screenshot(int max_width, int max_height, const Painter& paint)
     if (!hwnd)
         return err("game window not found");
 
-    Result wgc = capture_wgc(hwnd, max_width, max_height, paint);
+    Result wgc = capture_wgc(hwnd, o, paint);
     if (wgc.ok)
         return wgc;
-    Result fallback = capture_swapchain(hwnd, max_width, max_height, paint);
+    Result fallback = capture_swapchain(hwnd, o, paint);
     if (fallback.ok)
         return fallback;
     return err(wgc.error + "; swapchain fallback: " + fallback.error);

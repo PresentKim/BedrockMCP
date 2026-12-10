@@ -790,4 +790,9 @@ Result connect_server(const std::string& host, int port)
     return joined;
 }
 
+std::string status()
+{
+    return g_status;
+}
+
 } // namespace oreui
