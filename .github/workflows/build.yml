@@ -15,17 +15,39 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # tags for the version git describe stamps into the payload
 
-      - uses: lukka/get-cmake@latest
+      - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
 
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
         with:
           arch: x64
 
-      - name: Prefer standalone LLVM
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: tools/packetlog/go.mod
+          cache-dependency-path: tools/packetlog/go.sum
+
+      - name: Test packetlog
+        working-directory: tools/packetlog
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build packetlog
+        working-directory: tools/packetlog
+        run: go build -trimpath -o packetlog.exe .
+
+      - name: Check the relay
+        run: node --check tools/relay.mjs
+
+      # The runner's standalone LLVM (C:\Program Files\LLVM) lags the MSVC STL, which refuses
+      # older Clang and breaks std::format; the clang-cl that ships with Visual Studio matches it.
+      - name: Prefer Visual Studio's clang-cl
         shell: pwsh
-        run: Add-Content $env:GITHUB_PATH "C:\Program Files\LLVM\bin"
+        run: Add-Content $env:GITHUB_PATH "$($env:VCINSTALLDIR)Tools\Llvm\x64\bin"
 
       - name: Ensure cppwinrt on INCLUDE
         shell: pwsh
@@ -62,11 +84,14 @@ jobs:
           Copy-Item build/relwithdebinfo/bedrock_mcp.dll dist/
           Copy-Item build/relwithdebinfo/bedrock_mcp.pdb dist/ -ErrorAction SilentlyContinue
           Copy-Item build/relwithdebinfo/bedrock_mcp_injector.exe dist/
+          Copy-Item tools/packetlog/packetlog.exe dist/
+          Copy-Item tools/relay.mjs dist/
           Copy-Item tools/find_feed_signature.py dist/
           Copy-Item config.example.json dist/
+          Copy-Item -Recurse skills dist/skills
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bedrock-mcp
           path: dist/
@@ -74,6 +99,6 @@ jobs:
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*
