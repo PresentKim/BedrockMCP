@@ -130,7 +130,8 @@ void *find(const std::string_view text)
 std::optional<std::array<unsigned, 4>> client_version()
 {
     auto *const self = GetModuleHandleW(nullptr);
-    auto *const found = FindResourceW(self, MAKEINTRESOURCEW(VS_VERSION_INFO), RT_VERSION);
+    // MAKEINTRESOURCEW(16) is RT_VERSION, which expands to the narrow form without UNICODE.
+    auto *const found = FindResourceW(self, MAKEINTRESOURCEW(VS_VERSION_INFO), MAKEINTRESOURCEW(16));
     auto *const loaded = found != nullptr ? LoadResource(self, found) : nullptr;
     auto *const block = loaded != nullptr ? LockResource(loaded) : nullptr;
 
