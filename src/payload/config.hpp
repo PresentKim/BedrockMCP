@@ -9,6 +9,16 @@ namespace config {
 // Load config.json from %APPDATA%\BedrockMCP, writing defaults if it is absent.
 void load();
 
+// Non-empty when config.json exists but could not be parsed. The server then refuses every
+// tool except ping and state, because running on defaults would drop auth_token.
+const std::string& error();
+
+// Keys load() ignored or replaced with their default (wrong type, out of range).
+const std::vector<std::string>& warnings();
+
+// Append a line to %LOCALAPPDATA%\BedrockMCP\payload.log (and the debugger output).
+void log(const std::string& line);
+
 // Resolve an action name (e.g. "chat", "inventory") to the configured key name.
 // Unknown names are returned unchanged, so raw key names pass through.
 std::string key_for(const std::string& action);

@@ -6,6 +6,8 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <stdexcept>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -45,6 +47,8 @@ bool g_packet_capture = true;
 bool g_packet_eager_fields = false;
 std::string g_options_path;
 std::vector<std::wstring> g_ui_watch_dirs;
+std::vector<std::string> g_warnings;
+std::string g_error;
 
 // Vanilla Bedrock defaults, used only when options.txt cannot be read.
 const std::unordered_map<std::string, std::string>& fallback()
@@ -141,7 +145,48 @@ void parse_options(const fs::path& path)
     }
 }
 
+// Read one key with the default's type. A value of another type (e.g. "port": "18080") keeps
+// the default and records a warning instead of throwing, which would end the game.
+template <class T>
+T read(const Json& j, const char* key, T fallback)
+{
+    auto it = j.find(key);
+    if (it == j.end() || it->is_null())
+        return fallback;
+    try
+    {
+        return it->get<T>();
+    }
+    catch (const std::exception&)
+    {
+        g_warnings.push_back(std::string("config.json '") + key + "' has the wrong type (" + it->type_name() +
+                             "); using the default");
+        return fallback;
+    }
+}
+
 } // namespace
+
+void log(const std::string& line)
+{
+    OutputDebugStringA(("bedrock-mcp: " + line + "\n").c_str());
+    PWSTR p = nullptr;
+    fs::path dir;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p)))
+        dir = fs::path(p) / L"BedrockMCP";
+    CoTaskMemFree(p);
+    if (dir.empty())
+        return;
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char stamp[32];
+    std::snprintf(stamp, sizeof(stamp), "%04u-%02u-%02u %02u:%02u:%02u ", t.wYear, t.wMonth, t.wDay, t.wHour,
+                  t.wMinute, t.wSecond);
+    std::ofstream out(dir / L"payload.log", std::ios::app);
+    out << stamp << line << "\n";
+}
 
 void load()
 {
@@ -157,7 +202,8 @@ void load()
            {"ui_watch_dirs", Json::array()},
            {"packet_capture", true},
            {"packet_eager_fields", false}};
-
+    g_warnings.clear();
+    g_error.clear();
     fs::path path = config_path();
     std::error_code ec;
     if (fs::exists(path, ec))
@@ -165,10 +211,18 @@ void load()
         try
         {
             std::ifstream in(path);
-            j.merge_patch(Json::parse(in, nullptr, true, true));
+            Json user = Json::parse(in, nullptr, true, true);
+            if (!user.is_object())
+                throw std::runtime_error("the top level is not an object");
+            j.merge_patch(user);
         }
-        catch (...)
+        catch (const std::exception& e)
         {
+            // Running with the defaults would silently drop auth_token, so the tools refuse to
+            // run until the file is fixed (see error()).
+            const std::u8string where = path.u8string();
+            g_error = "config.json at " + std::string(where.begin(), where.end()) + " could not be read (" + e.what() +
+                      "). Fix it and restart the game; until then every tool except ping and state refuses.";
         }
     }
     else
@@ -177,33 +231,66 @@ void load()
         std::ofstream out(path);
         out << j.dump(2);
     }
-
-    g_port = preview() ? j.value("preview_port", 18082) : j.value("port", 18080);
-    g_auth_token = j.value("auth_token", std::string());
-    g_input_mode = j.value("input_mode", std::string("feed"));
-    g_feed_signature = preview() ? j.value("preview_feed_signature", std::string(kDefaultPreviewFeedSig))
-                                 : j.value("feed_signature", std::string(kDefaultFeedSig));
+    g_port = preview() ? read(j, "preview_port", 18082) : read(j, "port", 18080);
+    if (g_port < 1 || g_port > 65535)
+    {
+        g_warnings.push_back("config.json port " + std::to_string(g_port) + " is out of range; using the default");
+        g_port = preview() ? 18082 : 18080;
+    }
+    g_auth_token = read(j, "auth_token", std::string());
+    g_input_mode = read(j, "input_mode", std::string("feed"));
+    if (g_input_mode != "feed" && g_input_mode != "postmessage")
+    {
+        g_warnings.push_back("config.json input_mode '" + g_input_mode + "' is not feed or postmessage; using feed");
+        g_input_mode = "feed";
+    }
+    g_feed_signature = preview() ? read(j, "preview_feed_signature", std::string(kDefaultPreviewFeedSig))
+                                 : read(j, "feed_signature", std::string(kDefaultFeedSig));
     if (g_feed_signature.empty())
         g_feed_signature = preview() ? kDefaultPreviewFeedSig : kDefaultFeedSig;
     g_overrides.clear();
     if (j["keybind_overrides"].is_object())
+    {
         for (auto& [action, key] : j["keybind_overrides"].items())
             if (key.is_string())
                 g_overrides[action] = key.get<std::string>();
-
-    g_ui_auto_reload = j.value("ui_auto_reload", true);
-    g_packet_capture = j.value("packet_capture", true);
-    g_packet_eager_fields = j.value("packet_eager_fields", false);
+            else
+                g_warnings.push_back("config.json keybind_overrides." + action + " is not a string; ignored");
+    }
+    else
+        g_warnings.push_back("config.json keybind_overrides is not an object; ignored");
+    g_ui_auto_reload = read(j, "ui_auto_reload", true);
+    g_packet_capture = read(j, "packet_capture", true);
+    g_packet_eager_fields = read(j, "packet_eager_fields", false);
     g_ui_watch_dirs.clear();
     if (j["ui_watch_dirs"].is_array())
+    {
         for (const auto& dir : j["ui_watch_dirs"])
             if (dir.is_string())
                 g_ui_watch_dirs.push_back(fs::u8path(dir.get<std::string>()).wstring());
-
-    g_options_path = j.value("options_path", std::string());
+            else
+                g_warnings.push_back("config.json ui_watch_dirs has an entry that is not a string; ignored");
+    }
+    else
+        g_warnings.push_back("config.json ui_watch_dirs is not an array; ignored");
+    g_options_path = read(j, "options_path", std::string());
     fs::path options = game_options_path();
     if (!options.empty())
         parse_options(options);
+    if (!g_error.empty())
+        log(g_error);
+    for (const auto& warning : g_warnings)
+        log(warning);
+}
+
+const std::string& error()
+{
+    return g_error;
+}
+
+const std::vector<std::string>& warnings()
+{
+    return g_warnings;
 }
 
 fs::path game_options_path()
