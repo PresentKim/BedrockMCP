@@ -7,7 +7,12 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.BEDROCK_RELAY_PORT ?? 18081);
-const INJECTOR = resolve(process.env.BEDROCK_MCP_INJECTOR ?? join(here, '..', 'build', 'relwithdebinfo', 'bedrock_mcp_injector.exe'));
+// BEDROCK_MCP_INJECTOR, else the injector next to this script (a release folder), else the build output.
+const INJECTOR = resolve(
+  process.env.BEDROCK_MCP_INJECTOR ??
+    [join(here, 'bedrock_mcp_injector.exe'), join(here, '..', 'build', 'relwithdebinfo', 'bedrock_mcp_injector.exe')].find(existsSync) ??
+    join(here, '..', 'build', 'relwithdebinfo', 'bedrock_mcp_injector.exe'),
+);
 const EDITIONS = {
   release: { name: 'Minecraft', uri: 'minecraft:', upstream: process.env.BEDROCK_MCP_URL ?? 'http://127.0.0.1:18080/mcp' },
   preview: { name: 'Minecraft Preview', uri: 'minecraft-preview:', upstream: process.env.BEDROCK_PREVIEW_MCP_URL ?? 'http://127.0.0.1:18082/mcp' },

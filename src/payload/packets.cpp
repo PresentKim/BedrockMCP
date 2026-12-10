@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string>
 
+#include "config.hpp"
 #include "spyglass/capture.h"
 
 namespace packets {
@@ -18,21 +19,12 @@ namespace fs = std::filesystem;
 std::mutex g_sessions_mutex;
 std::map<std::string, unsigned long long> g_sessions;
 
-fs::path dll_dir()
-{
-    HMODULE self = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&dll_dir), &self);
-    wchar_t path[MAX_PATH] = {};
-    GetModuleFileNameW(self, path, MAX_PATH);
-    return fs::path(path).parent_path();
-}
-
 fs::path decoder_path()
 {
     std::error_code ec;
     for (const fs::path& candidate :
-         {dll_dir() / L"packetlog.exe", dll_dir() / L".." / L".." / L"tools" / L"packetlog" / L"packetlog.exe"})
+         {config::home_dir() / L"packetlog.exe",
+          config::home_dir() / L".." / L".." / L"tools" / L"packetlog" / L"packetlog.exe"})
         if (fs::exists(candidate, ec))
             return fs::weakly_canonical(candidate, ec);
     return {};
