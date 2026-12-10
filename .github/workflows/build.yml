@@ -43,9 +43,11 @@ jobs:
       - name: Check the relay
         run: node --check tools/relay.mjs
 
-      - name: Prefer standalone LLVM
+      # The runner's standalone LLVM (C:\Program Files\LLVM) lags the MSVC STL, which refuses
+      # older Clang and breaks std::format; the clang-cl that ships with Visual Studio matches it.
+      - name: Prefer Visual Studio's clang-cl
         shell: pwsh
-        run: Add-Content $env:GITHUB_PATH "C:\Program Files\LLVM\bin"
+        run: Add-Content $env:GITHUB_PATH "$($env:VCINSTALLDIR)Tools\Llvm\x64\bin"
 
       - name: Ensure cppwinrt on INCLUDE
         shell: pwsh
@@ -70,10 +72,6 @@ jobs:
           cmake --version
 
       - name: Configure
-        # The runner's MSVC STL asks for a newer Clang than the standalone LLVM it ships; the
-        # STL works with it, so skip that version check (CMake adds CXXFLAGS to its defaults).
-        env:
-          CXXFLAGS: /D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
         run: cmake --preset relwithdebinfo
 
       - name: Build
