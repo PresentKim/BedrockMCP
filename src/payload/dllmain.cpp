@@ -710,7 +710,7 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
     auto boolean_prop = Json{{"type", "boolean"}};
     auto dir_prop = Json{{"type", "string"}, {"enum", Json::array({"in", "out"})}};
     Json filter_props{{"name", str},   {"id", str},     {"dir", dir_prop}, {"failed", boolean_prop},
-                      {"unread", boolean_prop}, {"from", num}, {"to", num}};
+                      {"unread", boolean_prop}, {"from", num}, {"to", num}, {"reveal_secrets", boolean_prop}};
 
     tm.register_tool(Tool{"options_get",
                           object_schema({{"filter", str},
@@ -763,18 +763,20 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
     tm.register_tool(Tool{"packet_find", object_schema(find_props), Json(), [packet_json, flags_of](const Json& args) {
                               return packet_json(packets::run(
                                   "find", flags_of(args, {"name", "id", "dir", "failed", "unread", "from", "to",
-                                                          "last", "limit", "fields", "max_json"})));
+                                                          "last", "limit", "fields", "max_json", "reveal_secrets"})));
                           }});
 
     tm.register_tool(Tool{"packet_get",
-                          object_schema({{"number", num}, {"max_hex", num}, {"client_fields", boolean_prop}},
+                          object_schema({{"number", num}, {"max_hex", num}, {"client_fields", boolean_prop},
+                                         {"reveal_secrets", boolean_prop}},
                                         Json::array({"number"})),
                           Json(), [packet_json, flags_of](const Json& args) {
-                              auto flags = flags_of(args, {"max_hex"});
+                              auto flags = flags_of(args, {"max_hex", "reveal_secrets"});
                               const Json number = args.value("number", Json(0));
                               flags.emplace_back("n", number.dump());
                               packets::Result r = packets::run("get", flags);
-                              if (r.ok && args.value("client_fields", true) && number.is_number_unsigned())
+                              if (r.ok && args.value("client_fields", true) && number.is_number_unsigned() &&
+                                  r.text.find("fields_redacted") == std::string::npos)
                                   r.text += "\n" + packets::client_fields(number.get<unsigned long long>());
                               return packet_json(r);
                           }});
@@ -783,7 +785,7 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
     wait_props.update(Json{{"after", num}, {"timeout_ms", num}, {"max_json", num}});
     tm.register_tool(Tool{"packet_wait", object_schema(wait_props), Json(), [packet_json, flags_of](const Json& args) {
                               auto flags = flags_of(args, {"name", "id", "dir", "failed", "unread", "after",
-                                                           "max_json"});
+                                                           "max_json", "reveal_secrets"});
                               flags.emplace_back("timeout-ms",
                                                  std::to_string(std::clamp(args.value("timeout_ms", 10000), 0, 30000)));
                               return packet_json(packets::run("wait", flags));
@@ -802,7 +804,7 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                                   return packet_json(packets::session_start(session));
                               return packet_json(packets::session_stop(
                                   session, flags_of(args, {"name", "id", "dir", "failed", "unread", "limit",
-                                                           "fields", "max_json"})));
+                                                           "fields", "max_json", "reveal_secrets"})));
                           }});
 
     tm.register_tool(Tool{"packet_failures", object_schema(), Json(),
@@ -1009,12 +1011,15 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                         "'9,0x0b'), 'dir' (in/out), 'failed' (client failed to decode), 'unread' (client left "
                         "bytes unread), 'from'/'to' packet numbers. 'last' N shows only the newest N matches; "
                         "'limit' (default 50); 'fields' (default true); 'max_json' chars per packet (default "
-                        "800, 0 for all)."},
+                        "800, 0 for all). Login, SubClientLogin and ServerToClientHandshake carry identity "
+                        "tokens, so their fields are hidden unless 'reveal_secrets' is true."},
         {"packet_get", "One packet in full: gophertunnel fields as indented JSON, the client's error with call "
                        "stack when it failed to decode, a hex dump of the body without the varuint header "
                        "('max_hex' bytes, default 2048, 0 for all), and with 'client_fields' (default true) the "
                        "fields as the client itself decodes them through its reflection data (release 1.26.70 "
-                       "only; registry-dependent packets need packet_eager_fields in config.json)."},
+                       "only; registry-dependent packets need packet_eager_fields in config.json). Packets with "
+                       "identity tokens (Login, SubClientLogin, ServerToClientHandshake) show only their header "
+                       "unless 'reveal_secrets' is true; do not reveal them in a shared transcript."},
         {"packet_wait", "Wait until a packet matching the filters (as in packet_find) is captured after packet "
                         "'after' (default: the newest when the call starts) and return it. 'timeout_ms' default "
                         "10000, max 30000; on timeout the error says which number to pass as 'after' to keep "

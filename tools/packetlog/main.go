@@ -30,12 +30,13 @@ func main() {
 	after := fs.Int64("after", -1, "wait: packet number to start after, default the current newest")
 	timeout := fs.Int("timeout-ms", 10000, "wait: how long to wait")
 	out := fs.String("out", "", "packs: output directory")
+	reveal := fs.Bool("reveal-secrets", false, "show the fields and bytes of Login, SubClientLogin and ServerToClientHandshake (identity tokens)")
 	download := fs.Bool("download", false, "packs: also fetch packs the server offered by DownloadURL")
 	_ = fs.Parse(os.Args[2:])
 
 	c, err := findCapture(*path)
 	exit(err)
-	p := &printer{cap: c, dec: newDecoder(), fields: *fields, maxJSON: *maxJSON}
+	p := &printer{cap: c, dec: newDecoder(), fields: *fields, maxJSON: *maxJSON, reveal: *reveal}
 	f, err := parseFilter(*names, *ids, *dir, *failed, *unread, *from, *to)
 	exit(err)
 	switch os.Args[1] {
@@ -48,7 +49,7 @@ func main() {
 	case "find":
 		exit(runFind(c, f, *last, *limit, p))
 	case "get":
-		exit(runGet(c, *number, *maxHex))
+		exit(runGet(os.Stdout, c, *number, *maxHex, *reveal))
 	case "wait":
 		exit(runWait(c, f, *after, time.Duration(*timeout)*time.Millisecond, p))
 	case "failures":
