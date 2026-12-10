@@ -76,21 +76,9 @@ bool detect_preview()
     return std::wstring(family).rfind(L"Microsoft.MinecraftWindowsBeta_", 0) == 0;
 }
 
-// Directory of this DLL (where the injector and config.json sit).
-fs::path dll_dir()
-{
-    HMODULE self = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&dll_dir), &self);
-    wchar_t path[MAX_PATH] = {};
-    GetModuleFileNameW(self, path, MAX_PATH);
-    return fs::path(path).parent_path();
-}
-
 fs::path config_path()
 {
-    return dll_dir() / L"config.json";
+    return home_dir() / L"config.json";
 }
 
 // Pick the most recently modified options.txt across all Bedrock user profiles.
@@ -285,6 +273,30 @@ bool preview()
 fs::path game_data_dir()
 {
     return appdata() / (preview() ? L"Minecraft Bedrock Preview" : L"Minecraft Bedrock");
+}
+
+fs::path home_dir()
+{
+    static const fs::path home = [] {
+        HMODULE self = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&home_dir), &self);
+        wchar_t path[MAX_PATH] = {};
+        GetModuleFileNameW(self, path, MAX_PATH);
+        // The injector loads a copy of the DLL so the build output stays unlocked, and records
+        // the folder it copied from in "<copy>.home" (UTF-8).
+        std::ifstream in(fs::path(std::wstring(path) + L".home"));
+        std::string line;
+        if (in && std::getline(in, line))
+        {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+                line.pop_back();
+            if (!line.empty())
+                return fs::u8path(line);
+        }
+        return fs::path(path).parent_path();
+    }();
+    return home;
 }
 
 std::string uri_scheme()

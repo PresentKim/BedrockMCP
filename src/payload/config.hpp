@@ -6,8 +6,13 @@
 
 namespace config {
 
-// Load config.json from %APPDATA%\BedrockMCP, writing defaults if it is absent.
+// Load config.json from home_dir(), writing defaults if it is absent.
 void load();
+
+// The folder the DLL was injected from (config.json, the injector, packetlog.exe). The injector
+// loads a copy of the DLL from %LOCALAPPDATA%\BedrockMCP\bin and names this folder in
+// "<copy>.home"; without that file it is the DLL's own folder.
+std::filesystem::path home_dir();
 
 // Resolve an action name (e.g. "chat", "inventory") to the configured key name.
 // Unknown names are returned unchanged, so raw key names pass through.

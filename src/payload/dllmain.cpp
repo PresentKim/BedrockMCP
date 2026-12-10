@@ -29,6 +29,10 @@
 #include "packets.hpp"
 #include "ui.hpp"
 
+#ifndef BEDROCK_MCP_VERSION
+#define BEDROCK_MCP_VERSION "dev"
+#endif
+
 namespace {
 
 using fastmcpp::Json;
@@ -229,8 +233,8 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
     auto num = Json{{"type", "number"}};
 
     tm.register_tool(Tool{"ping", object_schema(), Json(), [](const Json&) {
-                              return text_result("pong from pid " +
-                                                 std::to_string(GetCurrentProcessId()));
+                              return text_result("pong from pid " + std::to_string(GetCurrentProcessId()) +
+                                                 ", bedrock-mcp " BEDROCK_MCP_VERSION);
                           }});
 
     tm.register_tool(Tool{"state", object_schema(), Json(), [](const Json&) -> Json {
@@ -1028,7 +1032,7 @@ DWORD WINAPI start_server(LPVOID)
     auto* tools = new fastmcpp::tools::ToolManager();
     register_tools(*tools);
 
-    auto handler = fastmcpp::mcp::make_mcp_handler("bedrock-mcp", "0.1.0", *tools,
+    auto handler = fastmcpp::mcp::make_mcp_handler("bedrock-mcp", BEDROCK_MCP_VERSION, *tools,
                                                    tool_descriptions());
 
     auto* server = new fastmcpp::server::StreamableHttpServerWrapper(

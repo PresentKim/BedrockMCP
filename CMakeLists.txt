@@ -14,16 +14,14 @@ set(FASTMCPP_BUILD_CLI OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     fastmcpp
     GIT_REPOSITORY https://github.com/0xeb/fastmcpp.git
-    GIT_TAG v3.4.7
-    GIT_SHALLOW TRUE
+    GIT_TAG 3f4f9b59abb328ff943d6310b9fbc008cacc0a60 # v3.4.7
 )
 FetchContent_MakeAvailable(fastmcpp)
 
 FetchContent_Declare(
     minhook
     GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
-    GIT_TAG v1.3.4
-    GIT_SHALLOW TRUE
+    GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537 # v1.3.4
 )
 FetchContent_MakeAvailable(minhook)
 
@@ -38,8 +36,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     expected_lite
     GIT_REPOSITORY https://github.com/martinmoene/expected-lite.git
-    GIT_TAG v0.9.0
-    GIT_SHALLOW TRUE
+    GIT_TAG e45e8d5f295d54efe9cace331b9e9f5efa8a84c3 # v0.9.0
     SOURCE_SUBDIR do-not-add-subdirectory
 )
 FetchContent_MakeAvailable(entt expected_lite)
@@ -104,6 +101,20 @@ target_link_libraries(bedrock_mcp PRIVATE
 target_include_directories(bedrock_mcp PRIVATE ${minhook_SOURCE_DIR}/include)
 # windows.h would otherwise pull in winsock.h, which conflicts with httplib's winsock2.h.
 target_compile_definitions(bedrock_mcp PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+# The payload reports this version (ping, the MCP server info): git describe, or "dev".
+find_package(Git QUIET)
+set(BEDROCK_MCP_VERSION "dev")
+if(GIT_FOUND)
+    execute_process(COMMAND ${GIT_EXECUTABLE} describe --tags --always --dirty
+                    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                    OUTPUT_VARIABLE BEDROCK_MCP_GIT_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+                    ERROR_QUIET RESULT_VARIABLE BEDROCK_MCP_GIT_RESULT)
+    if(BEDROCK_MCP_GIT_RESULT EQUAL 0 AND BEDROCK_MCP_GIT_VERSION)
+        set(BEDROCK_MCP_VERSION "${BEDROCK_MCP_GIT_VERSION}")
+    endif()
+endif()
+target_compile_definitions(bedrock_mcp PRIVATE BEDROCK_MCP_VERSION="${BEDROCK_MCP_VERSION}")
 
 add_executable(bedrock_mcp_injector src/injector/main.cpp)
 target_link_libraries(bedrock_mcp_injector PRIVATE advapi32)

@@ -16,7 +16,7 @@ An MCP server implementation for Minecraft (Windows), Inspired by [mcpelauncher-
 - Tools: `screenshot`, `state`, `move`, `click`, `look`, `scroll` (menus only, not hotbar), `key`, `hold_key` (hold a key for a duration), `type`, `chat`, `batch` (several actions in one call for precise timing, e.g. double-tap to fly or holding two keys at once), `wait`, `open_uri`, `add_server` (add a server to the Servers tab), `connect_server` (join a server directly, no menu navigation), `ping`. An unknown key name in `key`, `hold_key` or `batch` is an error; `left`/`right` are the strafe actions, `arrowleft`/`arrowright` the arrow keys.
 
 ## Setup
-Download `bedrock_mcp.dll`, `bedrock_mcp_injector.exe`, `find_feed_signature.py`, and `config.example.json` from the latest release, and keep them in the same folder. The server reads `config.json` from that folder and creates it with defaults on first run, so copying `config.example.json` to `config.json` is optional (do it to customize port, auth, or keybinds).
+Download the `bedrock-mcp` files from the latest release (`bedrock_mcp.dll`, `bedrock_mcp_injector.exe`, `packetlog.exe` for the `packet_*` tools, `relay.mjs`, `find_feed_signature.py`, `config.example.json` and the `skills` folder) and keep them in the same folder. The server reads `config.json` from that folder and creates it with defaults on first run, so copying `config.example.json` to `config.json` is optional (do it to customize port, auth, or keybinds).
 
 Start Minecraft, then run the injector:
 
@@ -65,7 +65,7 @@ If `auth_token` is set in `config.json`, pass it as a Bearer header:
 node tools\relay.mjs
 ```
 
-Point the client at `http://127.0.0.1:18081/mcp` instead of port 18080. The relay looks for the injector in `build\relwithdebinfo\`; set `BEDROCK_MCP_INJECTOR` to use another one. It does not forward `auth_token`. Logs and the cached tool list are in `%LOCALAPPDATA%\BedrockMCP\`.
+Point the client at `http://127.0.0.1:18081/mcp` instead of port 18080. The relay uses the injector next to it (a release folder), else `build\relwithdebinfo\`; set `BEDROCK_MCP_INJECTOR` to use another one. It does not forward `auth_token`. Logs and the cached tool list are in `%LOCALAPPDATA%\BedrockMCP\`.
 
 ### Agent skill
 
@@ -90,7 +90,7 @@ cmake --preset relwithdebinfo
 cmake --build --preset relwithdebinfo
 ```
 
-Build outputs are generated in `build\relwithdebinfo\`. Close Minecraft before rebuilding, as the loaded DLL will be locked.
+Build outputs are generated in `build\relwithdebinfo\`. The injector loads a copy of the DLL from `%LOCALAPPDATA%\BedrockMCP\bin\` (named by its content hash; `--no-copy` loads it in place), so you can rebuild while the game runs; restart the game to load the new build, since a game that already has a build of the payload is not injected again. `ping` reports the payload version (`git describe`, stamped at configure time). For the packet tools, also run `go build` in `tools\packetlog`.
 
 ## Credits
 
