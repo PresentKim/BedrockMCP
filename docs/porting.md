@@ -1,6 +1,6 @@
 # Porting to a new game build
 
-Most of BedrockMCP works on any build, but a few parts depend on addresses or layouts of one exact `Minecraft.Windows.exe` or of one spyglass release. This page lists them and how each was found, so the next build can be done the same way.
+Most of BedrockMCP works on any build, but a few parts depend on addresses or layouts of one exact `Minecraft.Windows.exe`. This page lists them and how each was found, so the next build can be done the same way.
 
 Keep a copy of each build's executable outside `%LOCALAPPDATA%` (for example `C:\Users\<you>\re-inputs\mcbe-win-<version>\`), because the game's own folder is protected and REA refuses ReFS drives. Read the file version from the PE version resource; the profiles below select on it.
 
@@ -10,9 +10,9 @@ Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1, 1.26.70.3 
 | --- | --- | --- |
 | Mouse injection | `config.json` `feed_signature` (`preview_feed_signature` in Preview), built-in fallbacks in `src/payload/config.cpp`, `src/payload/feed.cpp` | The byte pattern and arguments of `MouseDevice::feed` |
 | JSON UI tools and F3/F5 overlay | `third_party/conduit/src/minecraft/versions/bedrock_*.hpp`, `compatibility.cpp`; hover factory signature in `experimental/legacy_reload.cpp` | RVAs of the reload, frame, screen and renderer functions, tables and masks; struct offsets |
-| spyglass packet capture | `spyglass/spyglass-<ver>-<client>.dll`; `tools/relay.mjs` `EDITIONS` | Which spyglass DLL supports the build |
-| spyglass overlay hide | `src/payload/spyglass.cpp` `kBuilds` | Offsets inside one spyglass DLL build |
-| Packet decoding | `tools/packetlog/go.mod` (gophertunnel), `capture.go` | Protocol version, spyglass capture format |
+| Packet capture | `third_party/spyglass/src/spyglass/signature.h` `kSignatures` | The `MinecraftPackets::createPacket` pattern |
+| Client reflection fields | `third_party/spyglass/src/bedrock/`, entt commit and `MINECRAFT_VERSION_*` in `CMakeLists.txt` | The client's entt version and cereal schema layouts |
+| Packet decoding | `tools/packetlog/go.mod` (gophertunnel), `capture.go` | Protocol version, capture format |
 | Live options (`options_get` live, `options_set`) | `src/payload/options.cpp` `k126651`, `k126703`, `k1267026` | `OptionRegistry::get` RVA, registry and Option layouts |
 | Direct chat (`send_chat`) | `src/payload/chat.cpp` `kBuilds` | Tick hook, chat send and command RVAs, model offsets |
 | Ore UI tools (`ore_*`, `main_menu`, `open_play_screen`, server tools) | `src/payload/oreui.cpp` `kCohtml` | `cohtml.WindowsDesktop.dll` view vtable and the view-to-context offsets; route, facet and command names in `data/gui/dist/hbui` |
@@ -28,7 +28,7 @@ The executable is built without assertions, like 1.26.65.1, so `port_rvas.py 1.2
 - Hover types: the factory has the Preview prologue, but its type call sits at `+0x71c` (Preview `+0x6cf`, 1.26.6x `+0x723`), so `installHoverTypeHooks` now takes the one call in the factory's first 0x1000 bytes that is followed by `90 83 f8 17 0f 87`.
 - cohtml: `cohtml.WindowsDesktop.dll` is byte for byte the 1.26.65.1 file, so `kCohtml` covers it.
 - Ore UI: the `vanillaPreStartCommandGroup` (and `goToMainMenu`) is gone from the executable and the bundle. The bundle also gained an Ore UI `/main-menu` route (`routes.json`, prerequisites `main-scene-stack`, `flux-if-possible`, `background`), but the title screen of 1.26.70.3 is still the legacy `start_screen`. `main_menu` keeps the old command where it exists; otherwise it accepts either `start_screen` or `/main-menu`, goes back to `/main-menu` with `core:router:go` when it is in the router history, or pushes it. From a world, leaving it already lands on `start_screen`; from the Play screen it returned to `start_screen` in game. The router, facet and server names the other tools use are unchanged.
-- spyglass: `createPacket` (0x2b65520, max id `0x170`) matches the v0.4.0 release pattern byte for byte (no stack cookie, unlike Preview), and `verify_client` of the 1.26.60 DLL accepts 1.26.70, so the relay keeps injecting it. The packet walk goes up to id 512, so the new ids are covered.
+- Packet capture: `createPacket` (0x2b65520, max id `0x170`) matches the spyglass v0.4.0 release pattern byte for byte (no stack cookie, unlike Preview). The packet walk goes up to id 512, so the new ids are covered.
 - Packet decoding: protocol 2259, gophertunnel v1.64.0.
 
 Checked in game on 1.26.70.3 (2026-12-10): the payload injects with `feed_ready` true; `conduit.log` shows `automatic_backend_armed` and `native_hover_types_installed`; `ui_screen`, `ui_tree`, `ui_at` (hover type path), `ui_reload` and `ui_overlay` (F3 shows `client_version 1.26.70.3`) work on `start_screen` and `hud_screen`; `options_get` live and `options_set` (audio_music, read back live and in `options.txt`, range check) work; `send_chat` sends chat and commands; feed `look` and `click` work in a world and `move`/`click` in menus; `open_play_screen`, `server_list` and `main_menu` (from the Play screen and from a world) work. spyglass v0.4.0 captures a local world with no client decode failures and gophertunnel v1.64.0 decodes the fields, but a plain chat message in a local world produced no `Text` packet (a `/me` command produced `CommandRequest` and `Text`); check that on a remote server. Joining a remote server was not tested. New creative worlds in 1.26.70 start with cheats off, so use a command that needs no cheats (`/me`) or turn cheats on to test commands.
@@ -103,7 +103,7 @@ Preview 1.26.70.26: `_sendChatMessage` (0x17f64a0) matched by prefix, and its tw
 - Preview 1.26.70.26 `feed` (0xfeb640) reads one more stack argument: an int at `rsp+0xc8`, stored in the event at `+0x34` (the old build stored 0 there), with `forceMotionlessPointer` moved to `rsp+0xd0`. The payload always passes 0 for both trailing arguments, which is the same event on either build. Its signature is `preview_feed_signature`.
 - The game decrypts `feed` lazily, so the payload retries the scan every 500 ms instead of failing at startup.
 - The `MouseDevice` instance is static. Every caller loads it with `lea rcx, [rip+disp]` within 0x40 bytes before `call feed`; `find_static_instance` takes the address most callers use. If that vote stops working (an inlined caller, a different register), fall back to the MinHook detour in the same file, which captures `this` from the first real mouse event.
-- spyglass hooks `feed` too and replaces its first bytes with a jump. The payload therefore does not hook `feed` once it has the static instance, and `find_patched_feed` scans for the signature without its first 16 bytes, accepting a match that starts with `E9` or `FF 25`. spyglass documents its own recipe for `feed` in `src/spyglass/signature.h` upstream; reuse it to confirm the function.
+- A separately injected spyglass DLL (its overlay) hooks `feed` too and replaces its first bytes with a jump; the payload's own capture does not. The payload therefore does not hook `feed` once it has the static instance, and `find_patched_feed` scans for the signature without its first 16 bytes, accepting a match that starts with `E9` or `FF 25`. spyglass documents its own recipe for `feed` in `src/spyglass/signature.h` upstream; reuse it to confirm the function.
 
 ## Conduit profile (JSON UI tools, F3/F5 overlay)
 
@@ -142,46 +142,33 @@ How each part of `bedrock_1_26_70_26.hpp` was found where `port_rvas.py` did not
 
 Check in game with `ui_screen` (controls and bindings counted), `ui_tree`, `ui_reload`, and `ui_overlay` for the renderer.
 
-## spyglass
+## Packet capture
 
-spyglass ships one DLL per client line and loads only into a client whose version is at least the one it was built for (`verify_client` compares major.minor.patch). It depends on a single pattern, `MinecraftPackets::createPacket`, whose head bounds-checks the packet id and dispatches through a jump table (recipe in upstream `src/spyglass/signature.h`).
+The payload captures packets with code ported from spyglass v0.4.0 (`third_party/spyglass`, see its README). It depends on a single pattern, `MinecraftPackets::createPacket`, whose head bounds-checks the packet id and dispatches through a jump table; the hook then creates one packet per id and swaps the read and write slots of every packet vtable. `packet_capture` (status) reports whether the pattern was found and how many packet classes were hooked.
 
-To check whether an existing spyglass DLL works on a new build before a spyglass release supports it:
+To support a new build:
 
-1. Find `createPacket` in the new executable from the string `readNoHeader failed! packetId: {}`: it has one `lea` reference inside a small error helper, whose single caller is the `NetworkSystem` packet loop, and `createPacket` is the callee that starts with `cmp edx, <max id>` and a jump table.
-2. Compare its first 48 bytes with the release pattern in `signature.h` (`56 48 83 EC 20 48 89 CE 81 FA ? 01 00 00 77 ? 89 D0 48 8D 0D ...` for release clients). For 1.26.65.1 it matched the 1.26.60 pattern byte for byte (`createPacket` at RVA `0x23764d0`, max id `0x169`), and `spyglass-0.4.0-1.26.60.dll` worked unchanged.
-3. Inject it through the relay and look for a `spyglass_*.cap` in `%TEMP%` growing while you play, and for an empty error window in the F12 overlay.
+1. Find `createPacket` in the new executable from the string `readNoHeader failed! packetId: {}`: it has one `lea` reference inside a small error helper, whose single caller is the `NetworkSystem` packet loop, and `createPacket` is the callee that starts with `cmp edx, <max id>` and a jump table (the full recipe is in `signature.h`).
+2. Compare its first 48 bytes with `kSignatures`. For 1.26.65.1 it matched the release pattern (`createPacket` at RVA `0x23764d0`, max id `0x169`), and for 1.26.70.3 too (`0x2b65520`, max id `0x170`). If no pattern matches, add one cut from the new bytes; each pattern must match exactly once in `.text`.
+3. Inject and check that `packet_capture` reports hooked classes and that the packet count grows while you play.
 
-Keep the DLL under its release file name and outside `%LOCALAPPDATA%`: a renamed copy, and a copy under `%LOCALAPPDATA%\BedrockMCP`, both failed to load into the game.
+Checked in game on 1.26.70.3 (2026-12-10): no overlay at startup and no spyglass DLL loaded; 243 packet classes hooked; a local world captured about 20k packets with no client decode failures and no drops; client reflection decoded CommandRequest, Text, LevelChunk and StartGame, while PlayerAuthInput (registry-dependent) reports that it needs `packet_eager_fields` (not tested with it on); `packet_session`, `packet_wait`, pause, resume and restart work. In a local world each packet shows twice (out and in), because client and server share the process.
 
-Preview 1.26.70.26 has no working spyglass: `createPacket` (0x3020eb0, max id `0x170`) now opens with a stack cookie, so neither the v0.4.0 pattern nor upstream's 1.26.70.21 preview pattern matches, and `verify_client` of the release DLL rejects a Preview client. Injected anyway, v0.4.0 created an empty capture. The relay therefore injects spyglass only into release (`EDITIONS.preview.spyglass`), and the `packet_*` tools have nothing to read in Preview until a spyglass release supports it.
+Preview 1.26.70.26 has no pattern yet: `createPacket` (0x3020eb0, max id `0x170`) now opens with a stack cookie, so neither the release pattern nor upstream's 1.26.70.21 preview pattern matches. Cutting a pattern from its bytes is the next step there.
 
-### Overlay hide offsets
+### Client reflection fields
 
-`src/payload/spyglass.cpp` writes `spyglass::View::visible_` through `View::getInstance()`. Both come from the PDB in the spyglass release zip. For a new spyglass release, add a row to `kBuilds`:
-
-```powershell
-$pdb = "spyglass\spyglass-<ver>-<client>.pdb"
-$util = "C:\Program Files (x86)\LLVM\bin\llvm-pdbutil.exe"
-& $util dump -publics $pdb | Select-String "getInstance@View@spyglass" -Context 0,1
-& $util dump -types $pdb | Select-String '`visible_`'
-& $util dump -section-headers $pdb | Select-String "virtual address" | Select -First 1
-```
-
-- `getInstance` is printed as `addr = 0001:<offset>`; its RVA is the `.text` virtual address (`0x1000`) plus that offset. For v0.4.0 it is `0x87810`.
-- `spyglass::decode_fields(Packet&, int)` (search the publics for `decode_fields@spyglass`; `0x91f10` in v0.4.0) is hooked to return a null JSON, because the 1.26.60 build crashed 1.26.65.1 inside it (`entt::meta_type::from_void`) while a server sent its resource pack list. Find the crashing function from the Windows Application log (faulting module and offset) with `llvm-symbolizer --obj=<dll> --relative-address <offset>`; it reads the PDB next to the DLL.
-- The `visible_` member line gives its offset in `View` (3128 for v0.4.0).
-- Take the PE `TimeDateStamp` and `SizeOfImage` of the DLL and the first 10 bytes at the `getInstance` RVA; the payload only writes when all three match.
+`packet_get` also shows a packet's fields as the client decodes them, by walking the client's cereal reflection data (entt meta). The headers in `third_party/spyglass/src/bedrock/` mirror the client's layouts for the line set by `MINECRAFT_VERSION_*` in `CMakeLists.txt` (1.26.70), and entt is pinned to the commit spyglass uses for that line; `reflect.cpp` checks the entt type hashes at compile time. Reflection therefore runs only on a client whose file version has the same major.minor.patch, and a structured exception handler turns it off for the session after any fault. spyglass v0.4.0's 1.26.60 build (entt 4.0) crashed 1.26.65.1 in `decode_fields` (`entt::meta_type::from_void`) while a server sent its resource pack list, which is why this is gated per line. For a new line, take the entt commit and header changes from the spyglass release that supports it, update the version definitions, and check `packet_get` on a few packets of a local world and of a server.
 
 ## Packet decoding
 
-`tools/packetlog` decodes spyglass capture bodies with gophertunnel. When the game's protocol number changes (`bedrock-protocol-docs` releases list it; 1.26.60 to 1.26.65 is 2225), update `github.com/sandertv/gophertunnel` in `go.mod` to a release whose `minecraft/protocol/info.go` has that `CurrentProtocol`, then `go test ./...`. Packets gophertunnel does not know show `gophertunnel_error` or `gophertunnel_unread`; the client's own decode result from spyglass is unaffected. 1.26.70 (Preview 1.26.70.26 and release 1.26.70.3) speaks protocol 2259 (the constant the `LoginPacket` constructor stores); gophertunnel v1.64.0 has it.
+`tools/packetlog` decodes capture bodies with gophertunnel. When the game's protocol number changes (`bedrock-protocol-docs` releases list it; 1.26.60 to 1.26.65 is 2225), update `github.com/sandertv/gophertunnel` in `go.mod` to a release whose `minecraft/protocol/info.go` has that `CurrentProtocol`, then `go test ./...`. Packets gophertunnel does not know show `gophertunnel_error` or `gophertunnel_unread`; the client's own decode result in the capture is unaffected. 1.26.70 (Preview 1.26.70.26 and release 1.26.70.3) speaks protocol 2259 (the constant the `LoginPacket` constructor stores); gophertunnel v1.64.0 has it.
 
-`capture.go` reads spyglass capture format version 2 (`SPYGCAP\0`, `.cap` blobs and 32-byte `.index` entries, from upstream `src/spyglass/overlay/store.cpp`). If a spyglass release changes `kVersion` there, the reader refuses the file with a message naming both versions; update the entry layout from `store.h`.
+`capture.go` reads capture format version 2 (`SPYGCAP\0`, `.cap` blobs and 32-byte `.index` entries), which `third_party/spyglass/src/spyglass/store.cpp` writes. If that format changes, change `kVersion` there and the reader together.
 
-## Packet hooks without spyglass
+## Packet hooks without createPacket
 
-Commit `1dedf03` hooked the plaintext packet path directly, before spyglass replaced it. If spyglass ever stops supporting a build, these 1.26.65.1 functions are the places to start (all checked against LeviLamina 26.60.8 and Endstone headers):
+Commit `1dedf03` hooked the plaintext packet path directly, before spyglass replaced it. If the vtable walk ever stops working on a build, these 1.26.65.1 functions are the places to start (all checked against LeviLamina 26.60.8 and Endstone headers):
 
 - `NetworkSystem::send` (`0x2360650`) writes the varuint header (`id | recipient << 10 | sender << 12`) into the stream at `this+0x190`, calls the packet's vtable `+0x28` (`writeWithSerializationMode`), then calls `NetworkSystem::_sendInternal` (`0x23830c0`, arguments `NetworkIdentifier const&, Packet const&, std::string const& data`), which every sent packet passes through, in local worlds for both the client and the in-process server.
 - `NetworkSystem::_sortAndPacketizeEvents` (`0x237dc90`, found from its own name string) receives one packet at a time through `connection->mPeer (+0x118)` vtable `+0x40`, which is `PacketTraceNetworkPeer::_receivePacket` (`0x226b2b0`, the outermost peer for both local and remote connections; `0` means data). The receive buffer is `NetworkSystem+0x150`.

@@ -42,8 +42,12 @@ bool ui_auto_reload();
 // Directories to watch; empty means the game's Users folder, limited to resource packs.
 std::vector<std::wstring> ui_watch_dirs();
 
-// Hide the spyglass overlay after it loads (it opens by default); F12 shows it.
-bool spyglass_start_hidden();
+// Capture every packet the game reads or writes (default true); read at startup.
+bool packet_capture();
+
+// Decode the fields of registry-dependent packets (inventory, crafting, items) with the client's
+// reflection data as they arrive (default false). Other packets decode on request.
+bool packet_eager_fields();
 
 // The game's options.txt: config options_path, else the most recently written one.
 std::filesystem::path game_options_path();

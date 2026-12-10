@@ -5,7 +5,7 @@ description: Drive Minecraft Bedrock (Windows) through the bedrock MCP server - 
 
 # Bedrock MCP
 
-The bedrock MCP server runs inside `Minecraft.Windows.exe` (injected payload). Tools appear as `mcp__bedrock__<name>`; this file uses the bare names. Through the relay (`http://127.0.0.1:18081/mcp`) the game is launched and injected on the first call; when a tool answers that Minecraft is starting or being injected, wait the seconds it names and call again (`game_status` reports progress). Every tool takes an optional `edition`: `"release"` (Minecraft, the default) or `"preview"` (Minecraft Preview); both can run at once. In Preview the `packet_*` tools have no capture (no spyglass supports it).
+The bedrock MCP server runs inside `Minecraft.Windows.exe` (injected payload). Tools appear as `mcp__bedrock__<name>`; this file uses the bare names. Through the relay (`http://127.0.0.1:18081/mcp`) the game is launched and injected on the first call; when a tool answers that Minecraft is starting or being injected, wait the seconds it names and call again (`game_status` reports progress). Every tool takes an optional `edition`: `"release"` (Minecraft, the default) or `"preview"` (Minecraft Preview); both can run at once. In Preview the `packet_*` tools have no capture yet (`packet_capture` reports why).
 
 ## Work loop
 
@@ -60,7 +60,7 @@ Which system a given screen uses can change between game versions, so check inst
 - `options_get` (filter by save name, e.g. `gfx_viewdistance`) and `options_set` (value in the units `options_get` shows; it saves options.txt).
 - Resource pack JSON UI work: edit `ui/*.json`, then `ui_reload` (with a diff of moved controls and content log errors), or rely on `ui_auto_reload`; `content_log` shows errors; `ui_overlay` shows the F3 panel.
 - Ore UI scripting: `ore_eval` runs JS in each view (`view` filters by URL); `engine` and `window.__commands__` are available; `ore_command` with no `group` lists native command groups.
-- Packets (spyglass capture): `packet_info`, `packet_find`, `packet_get`, `packet_wait`, `packet_session` around an action, `packet_failures`, `packet_packs`. Captures contain login tokens; do not share them.
+- Packets (the payload's own capture): `packet_capture` (status, restart, pause, resume), `packet_info`, `packet_find`, `packet_get` (adds the client's reflection-decoded fields on release 1.26.70), `packet_wait`, `packet_session` around an action, `packet_failures`, `packet_packs`. Captures contain login tokens; do not share them.
 
 ## Recovering
 

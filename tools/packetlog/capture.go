@@ -12,7 +12,8 @@ import (
 	"time"
 )
 
-// Spyglass v0.4.0 capture layout (src/spyglass/overlay/store.cpp, format version 2):
+// Capture layout written by the payload (third_party/spyglass/src/spyglass/store.cpp; format
+// version 2 of spyglass v0.4.0, src/spyglass/overlay/store.cpp upstream):
 // <name>.cap starts with "SPYGCAP\0", u32 version, u32 length and the client name, then
 // holds one record per packet as u32 length, blob, u32 length. A blob is the packet body
 // (payload without the varuint header) followed by an optional length-prefixed msgpack
@@ -59,9 +60,9 @@ type capture struct {
 
 func findCapture(path string) (*capture, error) {
 	if path == "" {
-		matches, _ := filepath.Glob(filepath.Join(os.TempDir(), "spyglass_*.cap"))
+		matches, _ := filepath.Glob(filepath.Join(os.TempDir(), "bedrock_mcp_*.cap"))
 		if len(matches) == 0 {
-			return nil, fmt.Errorf("no spyglass capture in %s; spyglass is not injected, or the game closed (spyglass deletes its capture on exit)", os.TempDir())
+			return nil, fmt.Errorf("no capture in %s; the payload is not injected, packet_capture is off in config.json, or the game closed (the capture is deleted on exit)", os.TempDir())
 		}
 		sort.Slice(matches, func(a, b int) bool { return modTime(matches[a]).After(modTime(matches[b])) })
 		path = matches[0]
@@ -76,10 +77,10 @@ func findCapture(path string) (*capture, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if string(head[:8]) != capMagic {
-		return nil, fmt.Errorf("%s is not a spyglass capture", path)
+		return nil, fmt.Errorf("%s is not a packet capture", path)
 	}
 	if v := binary.LittleEndian.Uint32(head[8:]); v != capVersion {
-		return nil, fmt.Errorf("%s is capture format %d; this reader knows format %d (spyglass v0.4.0)", path, v, capVersion)
+		return nil, fmt.Errorf("%s is capture format %d; this reader knows format %d", path, v, capVersion)
 	}
 	name := make([]byte, binary.LittleEndian.Uint32(head[12:]))
 	if _, err := io.ReadFull(f, name); err != nil {

@@ -3,9 +3,12 @@
 #include <windows.h>
 
 #include <filesystem>
+#include <format>
 #include <map>
 #include <mutex>
 #include <string>
+
+#include "spyglass/capture.h"
 
 namespace packets {
 namespace {
@@ -68,7 +71,58 @@ std::wstring quote(const std::wstring& arg)
     return out + L"\"";
 }
 
+std::string describe(const spyglass::Status& s)
+{
+    std::string out;
+    if (s.installed)
+        out = std::format("packet capture: {} ({} packet classes hooked, client {})\n",
+                          s.running ? "recording" : "paused", s.packet_classes, s.client);
+    else
+        out = "packet capture: not installed\n";
+    if (!s.path.empty())
+        out += "file: " + narrow(s.path.wstring()) + "\n";
+    out += std::format("packets: {} recorded, {} written, {} dropped, {} the client failed to decode, {} bytes\n",
+                       s.total, s.written, s.dropped, s.failed, s.stored_bytes);
+    out += std::string("client reflection: ") + (s.reflection ? "available" : "not available") + "\n";
+    for (const auto& error : s.errors)
+        out += "error: " + error + "\n";
+    out.pop_back();
+    return out;
+}
+
 } // namespace
+
+void start(bool eager_fields)
+{
+    spyglass::install({.eager_fields = eager_fields});
+}
+
+Result capture(const std::string& action)
+{
+    if (action == "restart")
+        spyglass::restart();
+    else if (action == "pause")
+        spyglass::set_running(false);
+    else if (action == "resume")
+        spyglass::set_running(true);
+    else if (action != "status")
+        return {false, "action must be status, restart, pause or resume"};
+    {
+        std::lock_guard lock(g_sessions_mutex);
+        if (action == "restart")
+            g_sessions.clear();
+    }
+    const spyglass::Status s = spyglass::status();
+    return {s.installed, describe(s)};
+}
+
+std::string client_fields(unsigned long long number)
+{
+    const spyglass::ClientFields f = spyglass::client_fields(number);
+    if (!f.ok)
+        return "client fields (reflection): " + f.error;
+    return "client fields (reflection):\n" + f.fields.dump(2, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
+}
 
 Result run(const std::string& command, const std::vector<std::pair<std::string, std::string>>& flags)
 {
@@ -76,7 +130,14 @@ Result run(const std::string& command, const std::vector<std::pair<std::string, 
     if (exe.empty())
         return {false, "packetlog.exe not found next to the DLL or in tools\\packetlog; build it with "
                        "'go build' in tools\\packetlog"};
-    std::wstring line = quote(exe.wstring()) + L" " + widen(command);
+    const spyglass::Status status = spyglass::status();
+    if (status.path.empty())
+        return {false, "no packet capture: " +
+                           (status.errors.empty() ? std::string("set packet_capture to true in config.json and "
+                                                                "restart the game")
+                                                  : status.errors.back())};
+    std::wstring line = quote(exe.wstring()) + L" " + widen(command) + L" " +
+                        quote(L"-capture=" + status.path.wstring());
     for (const auto& [flag, value] : flags)
         line += L" " + quote(L"-" + widen(flag) + L"=" + widen(value));
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};

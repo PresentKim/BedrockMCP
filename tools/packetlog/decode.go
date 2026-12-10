@@ -26,7 +26,7 @@ func newDecoder() *decoder {
 	return &decoder{fromClient: packet.NewClientPool(), fromServer: packet.NewServerPool()}
 }
 
-// Spyglass records Packet::write as outbound and Packet::read as inbound. In a local
+// The capture records Packet::write as outbound and Packet::read as inbound. In a local
 // world the in-process server's writes are outbound too, so the other pool is tried
 // when the expected one fails.
 func (d *decoder) decode(id int16, body []byte, outbound bool) decoded {

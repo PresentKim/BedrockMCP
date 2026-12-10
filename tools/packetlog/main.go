@@ -13,7 +13,7 @@ func main() {
 		usage()
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
-	path := fs.String("capture", "", "spyglass capture (.cap); default is the newest in %TEMP%")
+	path := fs.String("capture", "", "capture file (.cap); default is the newest bedrock_mcp_*.cap in %TEMP%")
 	names := fs.String("name", "", "comma-separated packet name substrings")
 	ids := fs.String("id", "", "comma-separated packet ids (decimal or 0x hex)")
 	dir := fs.String("dir", "", "in (received by the client) or out (written by the client)")

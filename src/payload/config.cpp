@@ -41,7 +41,8 @@ const char* kDefaultFeedSig = kFeedSig12670;
 const char* kDefaultPreviewFeedSig = kFeedSig12670;
 std::string g_feed_signature = kDefaultFeedSig;
 bool g_ui_auto_reload = true;
-bool g_spyglass_start_hidden = true;
+bool g_packet_capture = true;
+bool g_packet_eager_fields = false;
 std::string g_options_path;
 std::vector<std::wstring> g_ui_watch_dirs;
 
@@ -154,7 +155,8 @@ void load()
            {"keybind_overrides", Json::object()},
            {"ui_auto_reload", true},
            {"ui_watch_dirs", Json::array()},
-           {"spyglass_start_hidden", true}};
+           {"packet_capture", true},
+           {"packet_eager_fields", false}};
 
     fs::path path = config_path();
     std::error_code ec;
@@ -190,7 +192,8 @@ void load()
                 g_overrides[action] = key.get<std::string>();
 
     g_ui_auto_reload = j.value("ui_auto_reload", true);
-    g_spyglass_start_hidden = j.value("spyglass_start_hidden", true);
+    g_packet_capture = j.value("packet_capture", true);
+    g_packet_eager_fields = j.value("packet_eager_fields", false);
     g_ui_watch_dirs.clear();
     if (j["ui_watch_dirs"].is_array())
         for (const auto& dir : j["ui_watch_dirs"])
@@ -256,9 +259,14 @@ bool ui_auto_reload()
     return g_ui_auto_reload;
 }
 
-bool spyglass_start_hidden()
+bool packet_capture()
 {
-    return g_spyglass_start_hidden;
+    return g_packet_capture;
+}
+
+bool packet_eager_fields()
+{
+    return g_packet_eager_fields;
 }
 
 std::vector<std::wstring> ui_watch_dirs()

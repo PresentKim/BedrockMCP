@@ -61,11 +61,11 @@ func writeCapture(t *testing.T, packets []fakePacket) *capture {
 		e[31] = flags
 		index.Write(e)
 	}
-	path := filepath.Join(dir, "spyglass_test.cap")
+	path := filepath.Join(dir, "bedrock_mcp_test.cap")
 	if err := os.WriteFile(path, cap.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "spyglass_test.index"), index.Bytes(), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "bedrock_mcp_test.index"), index.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c, err := findCapture(path)
