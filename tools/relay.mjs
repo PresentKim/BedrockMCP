@@ -1,6 +1,6 @@
 import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,8 +9,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.BEDROCK_RELAY_PORT ?? 18081);
 const INJECTOR = resolve(process.env.BEDROCK_MCP_INJECTOR ?? join(here, '..', 'build', 'relwithdebinfo', 'bedrock_mcp_injector.exe'));
 const EDITIONS = {
-  release: { name: 'Minecraft', uri: 'minecraft:', spyglass: true, upstream: process.env.BEDROCK_MCP_URL ?? 'http://127.0.0.1:18080/mcp' },
-  preview: { name: 'Minecraft Preview', uri: 'minecraft-preview:', spyglass: false, upstream: process.env.BEDROCK_PREVIEW_MCP_URL ?? 'http://127.0.0.1:18082/mcp' },
+  release: { name: 'Minecraft', uri: 'minecraft:', upstream: process.env.BEDROCK_MCP_URL ?? 'http://127.0.0.1:18080/mcp' },
+  preview: { name: 'Minecraft Preview', uri: 'minecraft-preview:', upstream: process.env.BEDROCK_PREVIEW_MCP_URL ?? 'http://127.0.0.1:18082/mcp' },
 };
 const DEFAULT_EDITION = EDITIONS[process.env.BEDROCK_EDITION] ? process.env.BEDROCK_EDITION : 'release';
 const STARTUP_GRACE_MS = 8000;
@@ -22,17 +22,6 @@ const dataDir = join(process.env.LOCALAPPDATA ?? here, 'BedrockMCP');
 mkdirSync(dataDir, { recursive: true });
 const logFile = join(dataDir, 'relay.log');
 const toolsFile = join(dataDir, 'tools.json');
-const spyglassDir = join(here, '..', 'spyglass');
-
-function findSpyglass() {
-  if (process.env.BEDROCK_SPYGLASS_DLL) return resolve(process.env.BEDROCK_SPYGLASS_DLL);
-  try {
-    const name = readdirSync(spyglassDir).filter((file) => /^spyglass-.*\.dll$/i.test(file)).sort().pop();
-    return name ? join(spyglassDir, name) : '';
-  } catch {
-    return '';
-  }
-}
 
 const log = (message) => appendFileSync(logFile, `${new Date().toISOString()} ${message}\n`);
 
@@ -183,11 +172,6 @@ async function tick(edition) {
       return;
     }
     state.injectedPid = pid;
-    const spyglassDll = EDITIONS[edition].spyglass ? findSpyglass() : '';
-    if (spyglassDll && existsSync(spyglassDll)) {
-      const spyglass = await runInjector(['--edition', edition, spyglassDll]);
-      log(`spyglass inject for ${name} pid ${pid}: exit ${spyglass.code}: ${spyglass.output.replace(/\s+/g, ' ')}`);
-    }
   }
   if (!state.upstreamOk) {
     state.phase = 'connecting';

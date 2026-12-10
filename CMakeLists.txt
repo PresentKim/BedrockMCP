@@ -27,6 +27,46 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(minhook)
 
+# Packet capture ported from spyglass (third_party/spyglass). Its headers mirror the client's
+# entt 4.1 reflection layout (the commit spyglass v0.4.0 pins for the 1.26.70 line).
+FetchContent_Declare(
+    entt
+    GIT_REPOSITORY https://github.com/skypjack/entt.git
+    GIT_TAG 1dcd7aab6548786f7672ff578639188bd2f0d837
+    SOURCE_SUBDIR do-not-add-subdirectory
+)
+FetchContent_Declare(
+    expected_lite
+    GIT_REPOSITORY https://github.com/martinmoene/expected-lite.git
+    GIT_TAG v0.9.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR do-not-add-subdirectory
+)
+FetchContent_MakeAvailable(entt expected_lite)
+
+# An object library, so allocator.cpp's operator new and delete always reach the DLL.
+add_library(spyglass OBJECT
+    third_party/spyglass/src/spyglass/allocator.cpp
+    third_party/spyglass/src/spyglass/capture.cpp
+    third_party/spyglass/src/spyglass/error.cpp
+    third_party/spyglass/src/spyglass/filename.cpp
+    third_party/spyglass/src/spyglass/hook.cpp
+    third_party/spyglass/src/spyglass/network.cpp
+    third_party/spyglass/src/spyglass/reflect.cpp
+    third_party/spyglass/src/spyglass/signature.cpp
+    third_party/spyglass/src/spyglass/store.cpp
+)
+target_include_directories(spyglass PUBLIC
+    third_party/spyglass/src
+    ${entt_SOURCE_DIR}/src
+    ${expected_lite_SOURCE_DIR}/include)
+target_link_libraries(spyglass PUBLIC nlohmann_json::nlohmann_json version)
+# The client layout the bedrock/ headers are compiled for; reflection runs only on this line.
+target_compile_definitions(spyglass PUBLIC
+    WIN32_LEAN_AND_MEAN NOMINMAX
+    MINECRAFT_VERSION_MAJOR=1 MINECRAFT_VERSION_MINOR=26 MINECRAFT_VERSION_PATCH=70
+    MINECRAFT_VERSION_BUILD=0 MINECRAFT_PREVIEW=0)
+
 add_library(conduit STATIC
     third_party/conduit/src/experimental/legacy_reload.cpp
     third_party/conduit/src/core/logger.cpp
@@ -50,13 +90,13 @@ add_library(bedrock_mcp SHARED
     src/payload/swapchain_capture.cpp
     src/payload/ui.cpp
     src/payload/packets.cpp
-    src/payload/spyglass.cpp
     src/payload/options.cpp
     src/payload/chat.cpp
     src/payload/oreui.cpp
 )
 target_link_libraries(bedrock_mcp PRIVATE
     conduit
+    spyglass
     fastmcpp_core
     minhook
     d3d11 d3d12 dxgi windowscodecs runtimeobject

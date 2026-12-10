@@ -27,7 +27,6 @@
 #include "options.hpp"
 #include "oreui.hpp"
 #include "packets.hpp"
-#include "spyglass.hpp"
 #include "ui.hpp"
 
 namespace {
@@ -625,13 +624,12 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
                               return r.ok ? text_result(r.text) : error_result(r.text);
                           }});
 
-    tm.register_tool(Tool{"spyglass_overlay", object_schema({{"visible", boolean_prop}}), Json(),
-                          [](const Json& args) -> Json {
-                              int visible = -1;
-                              if (args.contains("visible") && args["visible"].is_boolean())
-                                  visible = args["visible"].get<bool>() ? 1 : 0;
-                              auto r = spyglass_control::overlay(visible);
-                              return r.ok ? text_result(r.text) : error_result(r.text);
+    tm.register_tool(Tool{"packet_capture",
+                          object_schema({{"action", Json{{"type", "string"},
+                                                         {"enum", Json::array({"status", "restart", "pause",
+                                                                               "resume"})}}}}),
+                          Json(), [packet_json](const Json& args) {
+                              return packet_json(packets::capture(args.value("action", std::string("status"))));
                           }});
 
     tm.register_tool(Tool{"packet_info", object_schema(), Json(),
@@ -645,11 +643,17 @@ void register_tools(fastmcpp::tools::ToolManager& tm)
                                                           "last", "limit", "fields", "max_json"})));
                           }});
 
-    tm.register_tool(Tool{"packet_get", object_schema({{"number", num}, {"max_hex", num}}, Json::array({"number"})),
+    tm.register_tool(Tool{"packet_get",
+                          object_schema({{"number", num}, {"max_hex", num}, {"client_fields", boolean_prop}},
+                                        Json::array({"number"})),
                           Json(), [packet_json, flags_of](const Json& args) {
                               auto flags = flags_of(args, {"max_hex"});
-                              flags.emplace_back("n", args.value("number", Json(0)).dump());
-                              return packet_json(packets::run("get", flags));
+                              const Json number = args.value("number", Json(0));
+                              flags.emplace_back("n", number.dump());
+                              packets::Result r = packets::run("get", flags);
+                              if (r.ok && args.value("client_fields", true) && number.is_number_unsigned())
+                                  r.text += "\n" + packets::client_fields(number.get<unsigned long long>());
+                              return packet_json(r);
                           }});
 
     Json wait_props = filter_props;
@@ -866,16 +870,16 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                         "inside the shown range (out-of-range values are refused), or text. Returns the value "
                         "before and after. Keybinds and per-input-mode options are not settable. Exact builds "
                         "1.26.65.1, 1.26.70.3 and Preview 1.26.70.26."},
-        {"spyglass_overlay", "Show ('visible' true) or hide ('visible' false) the spyglass packet overlay in "
-                             "game, or report its state when 'visible' is omitted. The payload hides it once "
-                             "spyglass loads unless config.json sets spyglass_start_hidden to false; F12 in game "
-                             "toggles it. Capture keeps running while it is hidden."},
-        {"packet_info", "Summary of the live spyglass packet capture (spyglass is injected with the payload and "
-                        "records every packet the game writes or reads, including the in-process server's in a "
-                        "local world): packet count, packets the client failed to decode, and counts per "
-                        "direction and packet type. Packet numbers in all packet_* tools are capture order; "
-                        "'in' means the game read it, 'out' means the game wrote it. Pressing Restart in the "
-                        "spyglass overlay (F12) starts a new capture and resets the numbers."},
+        {"packet_capture", "The payload's own packet capture (ported from spyglass, no overlay): 'status' (default) "
+                           "reports whether the hooks are installed, the capture file, packet and drop counts, "
+                           "whether client reflection is available, and hook errors; 'restart' starts a new "
+                           "capture and resets packet numbers to 1; 'pause' and 'resume' stop and continue "
+                           "recording without losing the capture."},
+        {"packet_info", "Summary of the live packet capture (the payload records every packet the game writes or "
+                        "reads, including the in-process server's in a local world): packet count, packets the "
+                        "client failed to decode, and counts per direction and packet type. Packet numbers in all "
+                        "packet_* tools are capture order; 'in' means the game read it, 'out' means the game wrote "
+                        "it. packet_capture with action 'restart' starts a new capture and resets the numbers."},
         {"packet_find", "List captured packets, oldest first: '#number +seconds dir Name id len' plus the "
                         "client's decode failure and reason, and fields decoded with gophertunnel as JSON. "
                         "Filters: 'name' (comma-separated substrings, e.g. 'Text,ResourcePack'), 'id' (e.g. "
@@ -884,8 +888,10 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                         "'limit' (default 50); 'fields' (default true); 'max_json' chars per packet (default "
                         "800, 0 for all)."},
         {"packet_get", "One packet in full: gophertunnel fields as indented JSON, the client's error with call "
-                       "stack when it failed to decode (from spyglass), and a hex dump of the body without the "
-                       "varuint header ('max_hex' bytes, default 2048, 0 for all)."},
+                       "stack when it failed to decode, a hex dump of the body without the varuint header "
+                       "('max_hex' bytes, default 2048, 0 for all), and with 'client_fields' (default true) the "
+                       "fields as the client itself decodes them through its reflection data (release 1.26.70 "
+                       "only; registry-dependent packets need packet_eager_fields in config.json)."},
         {"packet_wait", "Wait until a packet matching the filters (as in packet_find) is captured after packet "
                         "'after' (default: the newest when the call starts) and return it. 'timeout_ms' default "
                         "10000, max 30000; on timeout the error says which number to pass as 'after' to keep "
@@ -903,8 +909,8 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                          "under 'out' (default %LOCALAPPDATA%\\BedrockMCP\\packs\\<time>). Uses the content key "
                          "from ResourcePacksInfo for encrypted packs (decryption is untested). Packs a server offers "
                          "by DownloadURL (CDN) never travel as packets; they are listed, and fetched from that URL "
-                         "only with 'download' true (the URLs are signed and expire). spyglass must be "
-                         "injected before joining the server, which the relay does when it injects the payload."},
+                         "only with 'download' true (the URLs are signed and expire). The payload must be "
+                         "injected before joining the server so the capture holds the transfer."},
         {"content_log", "Last 'lines' (default 40, max 500) lines of the game's newest content log "
                         "(%APPDATA%\\Minecraft Bedrock[ Preview]\\logs\\ContentLog*.txt), optionally only lines "
                         "containing 'filter' (e.g. '[UI]', 'error')."},
@@ -1011,7 +1017,8 @@ DWORD WINAPI start_server(LPVOID)
     std::thread(input_worker).detach();
     input::init_feed(config::feed_signatures());
     ui::init();
-    spyglass_control::init(config::spyglass_start_hidden());
+    if (config::packet_capture())
+        std::thread(packets::start, config::packet_eager_fields()).detach();
     options::init();
     chat::init();
     oreui::init();

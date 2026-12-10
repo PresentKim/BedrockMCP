@@ -4,6 +4,8 @@
   "input_mode": "feed",
   "keybind_overrides": {},
   "options_path": "",
+  "packet_capture": true,
+  "packet_eager_fields": false,
   "port": 18080,
   "preview_feed_signature": "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48 44 89 CF 44 89 C3 89 D5 48 89 CE 44 8B B4 24 C8 00 00 00 44 0F B7 A4 24 C0 00 00 00 44 0F B7 AC 24 B8 00 00 00 44 0F B7 84 24 B0 00 00 00 0F B6 84 24 D0 00 00 00",
   "preview_port": 18082

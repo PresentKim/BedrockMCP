@@ -258,11 +258,11 @@ func runGet(c *capture, number uint64, maxHex int) error {
 	}
 	if b.Error != nil {
 		data, _ := json.MarshalIndent(b.Error, "", "  ")
-		fmt.Printf("client error (spyglass):\n%s\n", data)
+		fmt.Printf("client error:\n%s\n", data)
 	}
 	if b.Fields != nil {
 		data, _ := json.MarshalIndent(b.Fields, "", "  ")
-		fmt.Printf("client fields (spyglass):\n%s\n", data)
+		fmt.Printf("client fields (reflection, decoded on arrival):\n%s\n", data)
 	}
 	body := b.Body
 	suffix := ""
