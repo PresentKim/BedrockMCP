@@ -24,6 +24,10 @@ namespace {
 using FeedFn = void (*)(void*, int, int, int, int, int, int, int, int);
 
 FeedFn g_original = nullptr;
+
+// buttonId the game's own wheel events use; buttonData then carries the signed delta
+// (WHEEL_DELTA per notch, positive away from the user).
+constexpr int kWheelButton = 4;
 std::atomic<bool> g_hooked{false};
 std::atomic<void*> g_self{nullptr};
 std::atomic<int> g_x{0};
@@ -183,6 +187,14 @@ void look(int dx, int dy)
     if (!g_original || !self)
         return;
     g_original(self, 0, 0, g_x.load(), g_y.load(), dx, dy, 0, 0);
+}
+
+void wheel(int delta)
+{
+    void* self = resolve_self();
+    if (!g_original || !self)
+        return;
+    g_original(self, kWheelButton, delta, g_x.load(), g_y.load(), 0, 0, 0, 0);
 }
 
 void button(int id, bool down)
