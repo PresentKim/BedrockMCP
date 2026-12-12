@@ -189,9 +189,10 @@ std::unordered_map<std::string, std::string> tool_descriptions()
         {"look", "Relative camera look for in-world (dx,dy) through feed. Works without focus. A local world "
                  "opens the pause menu when the window loses focus unless the option pause_menu_on_focus_lost "
                  "is 0. Needs feed_ready."},
-        {"scroll", "Scroll the mouse wheel (positive up). Works for scrollable menus only; the "
-                   "in-world hotbar does not respond, because the game reads the wheel via GameInput "
-                   "which ignores injected scroll. Use number keys for hotbar slots."},
+        {"scroll", "Scroll the mouse wheel by 'amount' notches (positive is wheel up: previous hotbar "
+                   "slot, list moves up) at the last 'move' position. Method 'feed' reaches menus and the "
+                   "in-world hotbar without focus; 'post' is ignored by the game. Needs feed_ready. A "
+                   "notch is occasionally lost; when the exact hotbar slot matters, use number keys."},
         {"wait", "Sleep for 'ms' milliseconds (0-10000; other values are an error)."},
         {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
                      "running game; prefer main_menu, open_play_screen, add_server and connect_server."},

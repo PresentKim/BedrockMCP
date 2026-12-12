@@ -204,8 +204,8 @@ class PostMessageMethod : public InputMethod {
 
 PostMessageMethod g_post;
 
-// Calls MouseDevice::feed below GameInput. Mouse only; keyboard/scroll delegate to
-// PostMessage. When feed is not available (e.g. a game update changed the
+// Calls MouseDevice::feed below GameInput. Mouse buttons, motion and the wheel; keyboard
+// delegates to PostMessage. When feed is not available (e.g. a game update changed the
 // signature, or it is not decrypted yet), mouse falls back to PostMessage.
 class FeedMethod : public InputMethod {
   public:
@@ -228,7 +228,28 @@ class FeedMethod : public InputMethod {
         feed::move(x, y);
         return true;
     }
-    void scroll(int amount) override { g_post.scroll(amount); }
+    // The game reads the wheel through GameInput, which never sees a posted
+    // WM_MOUSEWHEEL, so menus and the hotbar both ignore Post. feed takes one event
+    // per notch, as a real wheel sends them.
+    void scroll(int amount) override
+    {
+        if (!feed::ready())
+        {
+            g_post.scroll(amount);
+            return;
+        }
+        const int delta = amount > 0 ? WHEEL_DELTA : -WHEEL_DELTA;
+        for (int i = 0; i < std::abs(amount); ++i)
+        {
+            if (i > 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(kNotchGapMs));
+            feed::wheel(delta);
+        }
+    }
+
+  private:
+    // A short gap so each notch lands on its own frame, like a physical wheel.
+    static constexpr int kNotchGapMs = 16;
 };
 
 FeedMethod g_feed;
