@@ -26,4 +26,8 @@ void look(int dx, int dy);
 // Mouse button: id 1=left, 2=right, 3=middle; down true=press, false=release.
 void button(int id, bool down);
 
+// Mouse wheel (buttonId 4) at the last cursor position: delta in WHEEL_DELTA units,
+// positive is wheel up. One call is one wheel event.
+void wheel(int delta);
+
 } // namespace feed

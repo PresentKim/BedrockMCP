@@ -10,7 +10,8 @@ enum class KeyAction { Press, Down, Up };
 enum class MouseButton { Left, Right, Middle };
 
 // Post uses PostMessage to the game window directly; Feed calls the game's
-// MouseDevice::feed below GameInput (mouse only; keyboard falls back to Post).
+// MouseDevice::feed below GameInput (mouse buttons, motion and wheel; keyboard falls
+// back to Post).
 // Neither needs or changes window focus.
 enum class Method { Post, Feed };
 
