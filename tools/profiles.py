@@ -57,10 +57,12 @@ def _entries(text, struct_name):
 def payload_checks(text=None):
     text = BUILDS_HPP.read_text() if text is None else text
     checks = []
-    for version, body in _entries(text, "Chat"):
-        pairs = re.findall(r"\{\s*(0x[0-9a-fA-F]+)\s*,\s*" + _BYTES + r"\s*\}", body)
-        for name, (rva, data) in zip(("chat.tick", "chat.send_chat", "chat.run_command"), pairs):
-            checks.append(Check(version, name, int(rva, 16), _bytes(data), "builds.hpp kChat"))
+    for struct_name, names in (("Chat", ("chat.tick", "chat.send_chat", "chat.run_command")),
+                               ("Gamepad", ("gamepad.poll", "gamepad.enabled_check", "gamepad.controllers_load"))):
+        for version, body in _entries(text, struct_name):
+            pairs = re.findall(r"\{\s*(0x[0-9a-fA-F]+)\s*,\s*" + _BYTES + r"\s*\}", body)
+            for name, (rva, data) in zip(names, pairs):
+                checks.append(Check(version, name, int(rva, 16), _bytes(data), "builds.hpp k" + struct_name))
     for version, body in _entries(text, "Options"):
         m = re.match(r"\s*(0x[0-9a-fA-F]+)\s*,\s*" + _BYTES, body)
         if m:

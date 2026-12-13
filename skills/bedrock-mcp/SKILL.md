@@ -53,10 +53,20 @@ Which system a given screen uses can change between game versions, so check inst
 - Escape and Backspace go back in menus. Escape on the main menu opens "Do you want to exit Minecraft?": dismiss it by finding its cancel control with `ui_tree` and `ui_click`, or with `main_menu`; never confirm it unless asked to quit.
 - `hold_key` holds one key for `duration` ms. For several keys at once or exact timing use `batch` (for example double-tap jump to fly).
 
+## Gamepad
+
+`gamepad` sends input as controller 0 without a controller attached and without focus. It works only on the builds its description names; `state` shows `gamepad_ready`, and `health` says why it is not.
+
+- `button`: `a`, `b`, `x`, `y`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `ls`, `rs`, `lb`, `rb`, `view`, `menu`, with `action` `press` (default), `down` or `up`.
+- `stick` `left` or `right` with `x` and `y` from -1 to 1 (`y` 1 is up); `trigger` `left` or `right` with `value` from 0 to 1. Both stay where they are set until `0` releases them, so move for a set time with a `batch`: stick, `wait`, stick `0,0`.
+- Injected stick values skip the game's deadzone handling, so small values move or turn slowly instead of doing nothing.
+- Menus: the dpad moves the selection, `a` confirms, `b` goes back. World (default bindings): left stick moves, right stick looks, `a` jumps, `lb`/`rb` change the hotbar slot (`lb` is the previous one), `y` opens the inventory.
+- Gamepad input switches the game to its gamepad UI mode (button hints, a crosshair cursor in the inventory, a different layout on some screens). A mouse `move` switches back, so `move` once before reading rects for `click`.
+
 ## In a world
 
 - No tool moves focus to the game window, so the user can keep working in other windows. Single-player opens the pause menu when the window loses focus unless the option `pause_menu_on_focus_lost` is `0` (`options_get` shows it); with it off, movement and `look` in a local world work without focus. If it is on and the user wants unfocused play, ask before turning it off with `options_set`. Servers keep running without focus either way.
-- Move with `hold_key` (`forward`, `sprint` + `forward` in `batch`), turn with `look`, hotbar with number keys, or `scroll` (positive is the previous slot; a notch is occasionally lost, so prefer number keys when the exact slot matters).
+- Move with `hold_key` (`forward`, `sprint` + `forward` in `batch`), turn with `look`, hotbar with number keys, or `scroll` (positive is the previous slot; a notch is occasionally lost, so prefer number keys or `gamepad` `lb`/`rb` when the exact slot matters).
 - Commands: `send_chat` with `/gamemode creative`, `/tp`, `/time set day`, and so on.
 
 ## Options, UI development, packets
@@ -68,8 +78,9 @@ Which system a given screen uses can change between game versions, so check inst
 
 ## Recovering
 
-- A key or movement keeps going, or the input queue is full: `input_reset`.
+- A key, stick or movement keeps going, or the input queue is full: `input_reset`.
 - Wrong screen or stuck dialog: `main_menu`.
+- `gamepad_disconnected_screen`: press any `gamepad` button; that press reconnects the controller and closes the screen, so repeat it if you wanted its action too.
 - `feed is not ready`: wait a few seconds and retry; `state` shows `feed_ready`.
 - `ore_*` says no view or unknown cohtml build: Ore UI tools exist only for the cohtml build that game 1.26.65.1, 1.26.70.3 and Preview 1.26.70.26 ship; fall back to `screenshot` plus `move`/`click`.
 - `the game's UI thread did not run a frame`: the game is minimized or loading; wait, or ask the user to restore the window.
