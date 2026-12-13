@@ -201,8 +201,9 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                     "change the hotbar slot and y opens the inventory (default bindings). Sticks, triggers and "
                     "buttons sent with 'down' stay until released; input_reset releases them all. Stick values "
                     "skip the game's deadzone, so small ones count. Gamepad input switches the game to its gamepad UI "
-                    "mode; a mouse 'move' switches it back. Use 'batch' to time or combine inputs. Needs "
-                    "gamepad_ready (see state); exact build 1.26.70.3 only."},
+                    "mode; a mouse 'move' switches it back. While the game shows gamepad_disconnected_screen, the "
+                    "first press only reconnects the controller and closes that screen. Use 'batch' to time or "
+                    "combine inputs. Needs gamepad_ready (see state); exact build 1.26.70.3 only."},
         {"wait", "Sleep for 'ms' milliseconds (0-10000; other values are an error)."},
         {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
                      "running game; prefer main_menu, open_play_screen, add_server and connect_server."},

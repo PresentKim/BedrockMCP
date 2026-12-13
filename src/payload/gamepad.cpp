@@ -192,7 +192,7 @@ void send(const Event& event, bool release)
         // A late release is still wanted; a late press would surprise the user.
         if (!request->release)
             std::erase(g_queue, request);
-        throw std::runtime_error("the game did not poll for input within 2 seconds (it is loading or minimized)");
+        throw std::runtime_error("the game did not poll for input within 2 seconds");
     }
     if (!request->error.empty())
         throw std::runtime_error(request->error);
