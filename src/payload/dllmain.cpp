@@ -26,6 +26,7 @@
 #include "capture.hpp"
 #include "config.hpp"
 #include "game_window.hpp"
+#include "gamepad.hpp"
 #include "input.hpp"
 #include "chat.hpp"
 #include "options.hpp"
@@ -322,6 +323,30 @@ Json method_prop()
                  "configured default (feed)."}};
 }
 
+gamepad::Side side_of(const Json& args, const char* key)
+{
+    return args.value(key, std::string()) == "right" ? gamepad::Side::Right : gamepad::Side::Left;
+}
+
+void gamepad_action(const Json& args)
+{
+    if (args.contains("stick"))
+        gamepad::stick(side_of(args, "stick"), args.value("x", 0.0f), args.value("y", 0.0f));
+    else if (args.contains("trigger"))
+        gamepad::trigger(side_of(args, "trigger"), args.value("value", 0.0f));
+    else
+    {
+        const std::string button = args.value("button", std::string());
+        const input::KeyAction action = key_action(args);
+        if (action != input::KeyAction::Up)
+            gamepad::button(button, true);
+        if (action == input::KeyAction::Press)
+            std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        if (action != input::KeyAction::Down)
+            gamepad::button(button, false);
+    }
+}
+
 // Run one input action synchronously (used by the batch tool so several actions
 // execute back to back with precise timing in a single queued task).
 void run_action(const std::string& tool, const Json& a)
@@ -344,6 +369,8 @@ void run_action(const std::string& tool, const Json& a)
         input::move_relative(a.value("dx", 0), a.value("dy", 0));
     else if (tool == "scroll")
         input::scroll(a.value("amount", 0), m);
+    else if (tool == "gamepad")
+        gamepad_action(a);
     else if (tool == "click")
     {
         const input::MouseButton button = button_of(a);
@@ -381,6 +408,7 @@ Json health()
         {"mouse_feed", part(input::feed_ready(), input::feed_ready() ? "MouseDevice::feed found"
                                                                       : "waiting for the game to run MouseDevice::feed; "
                                                                         "mouse tools need it")},
+        {"gamepad", part(gamepad::ready(), gamepad::status())},
         {"json_ui", part(json_ui.ok, json_ui.text)},
         {"live_options", part(options::status() == "installed", options::status())},
         {"direct_chat", part(chat::status() == "installed", chat::status())},
@@ -489,7 +517,8 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                                      {"client_height", rc.bottom},
                                      {"foreground", GetForegroundWindow() == hwnd},
                                      {"minimized", IsIconic(hwnd) != 0},
-                                     {"feed_ready", input::feed_ready()}};
+                                     {"feed_ready", input::feed_ready()},
+                                     {"gamepad_ready", gamepad::ready()}};
                               if (!config::error().empty())
                                   s["config_error"] = config::error();
                               if (!config::warnings().empty())
@@ -519,7 +548,9 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                               std::future<int> count = released->get_future();
                               {
                                   std::lock_guard<std::mutex> lock(g_input_mutex);
-                                  g_input_queue.push_back([released] { released->set_value(input::release_all()); });
+                                  g_input_queue.push_back([released] {
+                                      released->set_value(input::release_all() + gamepad::release_all());
+                                  });
                               }
                               g_input_cv.notify_one();
                               if (count.wait_for(std::chrono::seconds(15)) != std::future_status::ready)
@@ -527,7 +558,7 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                                                       " queued tasks, but the running task did not finish within 15 "
                                                       "seconds; call input_reset again");
                               return text_result("dropped " + std::to_string(dropped) + " queued tasks and released " +
-                                                 std::to_string(count.get()) + " held keys or buttons");
+                                                 std::to_string(count.get()) + " held keys, buttons, sticks or triggers");
                           }});
 
     tm.register_tool(Tool{
@@ -678,6 +709,38 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                               return enqueue_input([=] { input::scroll(amount, m); }, args);
                           }});
 
+    const Json side{{"type", "string"}, {"enum", Json::array({"left", "right"})}};
+    const Json axis{{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
+    Json stick = side, trigger = side, stick_x = axis, stick_y = axis;
+    stick["description"] = "Stick to move to 'x','y'; it stays there until set again, and 0,0 releases it";
+    trigger["description"] = "Trigger to set to 'value'; it stays there until set again, and 0 releases it";
+    stick_x["description"] = "Stick position, -1 left to 1 right";
+    stick_y["description"] = "Stick position, -1 down to 1 up";
+    tm.register_tool(Tool{
+        "gamepad",
+        object_schema({{"button", Json{{"type", "string"}, {"enum", gamepad::kButtons}}},
+                       {"action", Json{{"type", "string"},
+                                       {"enum", Json::array({"press", "down", "up"})},
+                                       {"description", "For 'button': press (default, held 80 ms), down or up"}}},
+                       {"stick", stick},
+                       {"x", stick_x},
+                       {"y", stick_y},
+                       {"trigger", trigger},
+                       {"value", Json{{"type", "number"},
+                                      {"minimum", 0},
+                                      {"maximum", 1},
+                                      {"description", "Trigger position, 0 released to 1 fully pulled"}}}}),
+        Json(),
+        [](const Json& args) -> Json {
+            Json action = args;
+            action["tool"] = "gamepad";
+            if (std::string e = check_action(action, batch_key_error); !e.empty())
+                return error_result("gamepad " + e);
+            if (!gamepad::ready())
+                return error_result("gamepad input is not available: " + gamepad::status());
+            return enqueue_input([action] { gamepad_action(action); }, args);
+        }});
+
     tm.register_tool(Tool{
         "batch",
         object_schema({{"actions", Json{{"type", "array"}, {"items", Json{{"type", "object"}}}}}},
@@ -688,11 +751,24 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
             if (!actions.is_array() || actions.empty())
                 return error_result("'actions' must be a non-empty array");
             for (std::size_t i = 0; i < actions.size(); ++i)
-                if (std::string e = check_action(actions[i], batch_key_error); !e.empty())
+            {
+                std::string e = check_action(actions[i], batch_key_error);
+                if (e.empty() && actions[i]["tool"] == "gamepad" && !gamepad::ready())
+                    e = "cannot run, gamepad input is not available: " + gamepad::status();
+                if (!e.empty())
                     return error_result("actions[" + std::to_string(i) + "] " + e + "; nothing in the batch ran");
+            }
             return enqueue_input([actions] {
-                for (const auto& a : actions)
-                    run_action(a.value("tool", std::string()), a);
+                try
+                {
+                    for (const auto& a : actions)
+                        run_action(a.value("tool", std::string()), a);
+                }
+                catch (...)
+                {
+                    gamepad::release_all();
+                    throw;
+                }
             }, args);
         }});
 
@@ -1134,6 +1210,7 @@ DWORD WINAPI start_server(LPVOID)
     config::load();
     std::thread(input_worker).detach();
     input::init_feed(config::feed_signatures());
+    gamepad::init();
     ui::init();
     if (config::packet_capture())
         std::thread(packets::start, config::packet_eager_fields()).detach();

@@ -9,6 +9,7 @@ Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1, 1.26.70.3 
 | Part | Where it lives | What changes per build |
 | --- | --- | --- |
 | Mouse injection | `config.json` `feed_signature` (`preview_feed_signature` in Preview), built-in fallbacks in `src/payload/config.cpp`, `src/payload/feed.cpp` | The byte pattern and arguments of `MouseDevice::feed` |
+| Gamepad (`gamepad`) | `src/payload/builds.hpp` `kGamepad`, layouts in `src/payload/gamepad.cpp` | GameInput poll RVA and the two instructions that reach the controllers; controller, queue and event layouts |
 | JSON UI tools and F3/F5 overlay | `third_party/conduit/src/minecraft/versions/bedrock_*.hpp`, `compatibility.cpp`; hover factory signature in `experimental/legacy_reload.cpp` | RVAs of the reload, frame, screen and renderer functions, tables and masks; struct offsets |
 | Packet capture | `third_party/spyglass/src/spyglass/signature.h` `kSignatures` | The `MinecraftPackets::createPacket` pattern |
 | Client reflection fields | `third_party/spyglass/src/bedrock/`, entt commit and `MINECRAFT_VERSION_*` in `CMakeLists.txt` | The client's entt version and cereal schema layouts |
@@ -20,11 +21,11 @@ Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1, 1.26.70.3 
 ## Workflow for a new build
 
 1. Copy the new `Minecraft.Windows.exe` next to the old ones and carry every address of the last profile: `python tools/port_rvas.py OLD.exe NEW.exe --profile 1.26.70.3`. It reads the addresses from `builds.hpp` and the Conduit profile, so nothing is typed by hand.
-2. Add the new entries to `src/payload/builds.hpp` (`kChat`, `kOptions`) and a Conduit profile under `third_party/conduit/src/minecraft/versions/`, confirming each carried value by a second path as described below.
+2. Add the new entries to `src/payload/builds.hpp` (`kChat`, `kOptions`, `kGamepad`) and a Conduit profile under `third_party/conduit/src/minecraft/versions/`, confirming each carried value by a second path as described below.
 3. Check every address against the files, without the game: `python tools/verify_profiles.py C:\Users\<you>\re-inputs`. Each function address must hold the bytes the payload compares at run time, every other address must fall inside the file, and the built-in `MouseDevice::feed` patterns are searched in `.text`. `python -m unittest discover -s tools/tests` tests the parser itself.
 4. In game, `node tools/smoke.mjs` runs the read-only checks (ping, `health`, state, screenshot, `ui_screen`, `screen_stack`, `options_get`, packet capture, `chat_log`) through the relay and never launches the game; `health` names any part that is not ready and why.
 
-A build whose version has no entry but whose code is identical to a known one (a re-signed or re-packaged executable) is used automatically: direct chat and live options fall back to the first profile whose prologues all match, and `payload.log` names the profile used. Conduit still needs an exact profile.
+A build whose version has no entry but whose code is identical to a known one (a re-signed or re-packaged executable) is used automatically: direct chat, live options and the gamepad fall back to the first profile whose prologues all match, and `payload.log` names the profile used. Conduit still needs an exact profile.
 
 ## Release 1.26.70.3
 
@@ -114,6 +115,21 @@ Preview 1.26.70.26: `_sendChatMessage` (0x17f64a0) matched by prefix, and its tw
 - The game decrypts `feed` lazily, so the payload retries the scan every 500 ms instead of failing at startup.
 - The `MouseDevice` instance is static. Every caller loads it with `lea rcx, [rip+disp]` within 0x40 bytes before `call feed`; `find_static_instance` takes the address most callers use. If that vote stops working (an inlined caller, a different register), fall back to the MinHook detour in the same file, which captures `this` from the first real mouse event.
 - A separately injected spyglass DLL (its overlay) hooks `feed` too and replaces its first bytes with a jump; the payload's own capture does not. The payload therefore does not hook `feed` once it has the static instance, and `find_patched_feed` scans for the signature without its first 16 bytes, accepting a match that starts with `E9` or `FF 25`. spyglass documents its own recipe for `feed` in `src/spyglass/signature.h` upstream; reuse it to confirm the function.
+
+## Gamepad
+
+The game reads gamepads in one GameInput poll that the game thread runs every frame, focused or not and with no controller attached. The poll turns each reading into events and appends them to ring buffers in static controller objects. The payload hooks the poll, lets it run, then appends its own events to every queue of controller 0 the same way, so the write happens on the thread that owns the queues. The addresses below are from release 1.26.70.3, the only build with an entry; `port_rvas.py` finds no match for the poll in 1.26.65.1 or Preview 1.26.70.26.
+
+How to find them again:
+
+- Poll (0x8bed40, `void(void* self)`, vtable slot at 0x1026de40): it calls `IGameInput::GetCurrentReading` (interface at `self+0x120`, vtable `+0x20`) with `GameInputKindGamepad` (0x40000), then `GetGamepadState` on the reading (vtable `+0x90`). The table of `GameInputGamepadButtons` masks and the game's button ids sits just after its vtable (0x1026de68).
+- Controller array: inside the poll, `cmp byte [rip+enabled], 1` (0x8bf05f, flag 0x139ac138) precedes `mov r9, [rip+controllers]` (0x8bf06c, array 0x139ac118), followed by `shl rcx, 4` and a load, because the array is the storage of a `std::vector<std::shared_ptr<...>>`. `kGamepad` stores both instructions, and the payload takes the two addresses from their operands. A static initializer (0xf38c40) creates four controllers.
+- Controller object: begin and end of its queue vector at `+0x08` and `+0x10`, connected byte at `+0x20`, id at `+0x24`. The device callback (0x8bc930) connects a controller by emptying its queues, appending a type 5 event and setting the byte; the poll clears the byte when the device goes away, and in a world the game then shows `gamepad_disconnected_screen`. When the byte is 0, the payload makes the same connect writes before a press or a stick or trigger move, and skips releases. On a PC with no XInput controller the byte was 1 at start and dropped to 0 a few minutes later; which device caused that is unknown.
+- Queue (0x79f8 bytes): 600 events of 0x34 bytes from `+0x08`, the first used index at `+0x79e8`, the last used one at `+0x79f0`, which is 600 when the queue is empty. The append is inlined several times in the poll: it compares the last index with 600 and multiplies it by 0x34. A full queue drops its oldest event.
+- Event: type at `+0`, control id at `+4`, payload from `+8`, controller id at `+0x30`. Type 0 is a button (int state 1 or 0 at `+8`, 1 at `+0xc`), type 1 a stick (int 1 moved or 2 released at `+8`, floats x and y at `+0xc` and `+0x10`), type 2 a trigger (float at `+8`), type 5 a connection change (byte 1 or 0 at `+4`). Sticks and triggers use id 0 for left and 1 for right.
+- Button ids: a 0, b 1, x 2, y 3, dpad up 4, down 5, left 6, right 7, left stick 8, right stick 9, left shoulder 10, right shoulder 11, view 12, menu 13.
+
+The poll applies the stick deadzone before it writes an event, so injected stick values bypass it. Check a port in a test world: `lb` and `rb` each produce one `MobEquipment` packet with the neighboring slot, and `PlayerAuthInput` reports `InputMode` 3 after gamepad input.
 
 ## Conduit profile (JSON UI tools, F3/F5 overlay)
 

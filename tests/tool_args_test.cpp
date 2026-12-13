@@ -52,6 +52,26 @@ void batch_actions()
     CHECK(contains(check_action(Json{{"tool", "look"}, {"dx", 1}}, keys), "needs a number 'dy'"));
 }
 
+void gamepad_actions()
+{
+    const auto check = [](Json action) {
+        action["tool"] = "gamepad";
+        return tool_args::check_action(action, keys);
+    };
+    CHECK(check(Json{{"button", "dpad_up"}}).empty());
+    CHECK(check(Json{{"button", "rb"}, {"action", "down"}}).empty());
+    CHECK(check(Json{{"stick", "left"}, {"x", -0.5}, {"y", 1}}).empty());
+    CHECK(check(Json{{"trigger", "right"}, {"value", 0.25}}).empty());
+    CHECK(contains(check(Json::object()), "exactly one of"));
+    CHECK(contains(check(Json{{"button", "a"}, {"trigger", "left"}, {"value", 1}}), "exactly one of"));
+    CHECK(contains(check(Json{{"button", "start"}}), "must be one of a, b, x, y"));
+    CHECK(contains(check(Json{{"button", "a"}, {"action", "hold"}}), "must be one of press"));
+    CHECK(contains(check(Json{{"stick", "left"}, {"x", 1.5}, {"y", 0}}), "'x' must be between -1 and 1"));
+    CHECK(contains(check(Json{{"stick", "right"}, {"x", 0}}), "needs a number 'y'"));
+    CHECK(contains(check(Json{{"trigger", "left"}, {"value", -0.1}}), "'value' must be between 0 and 1"));
+    CHECK(contains(check(Json{{"trigger", "left"}}), "needs a number 'value'"));
+}
+
 void schemas()
 {
     using tool_args::document_schema;
@@ -62,6 +82,13 @@ void schemas()
     CHECK(move["properties"]["x"].contains("minimum"));
     CHECK(move["properties"].contains("wait"));
     CHECK(move["properties"]["screenshot_after_ms"]["type"] == "integer");
+
+    Json gamepad = document_schema(
+        "gamepad", Json{{"type", "object"},
+                        {"properties", {{"x", {{"type", "number"}, {"minimum", -1}, {"maximum", 1}}}}}});
+    CHECK(gamepad["properties"]["x"]["type"] == "number");
+    CHECK(gamepad["properties"]["x"]["maximum"] == 1);
+    CHECK(gamepad["properties"].contains("wait"));
 
     // A string argument keeps its type and gets only a description.
     Json key = document_schema("key", Json{{"type", "object"}, {"properties", {{"key", {{"type", "string"}}}}}});
@@ -103,6 +130,7 @@ void encoding()
 int main()
 {
     batch_actions();
+    gamepad_actions();
     schemas();
     quoting();
     encoding();

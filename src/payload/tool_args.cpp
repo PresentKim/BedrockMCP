@@ -3,6 +3,9 @@
 #include <cctype>
 #include <initializer_list>
 #include <set>
+#include <vector>
+
+#include "gamepad.hpp"
 
 namespace tool_args {
 
@@ -14,7 +17,7 @@ std::string check_action(const Json& a, const KeyCheck& key_error)
         return "is not an object";
     auto it = a.find("tool");
     if (it == a.end() || !it->is_string())
-        return "needs a string 'tool' (key, type, click, move, look, scroll or wait)";
+        return "needs a string 'tool' (key, type, click, move, look, scroll, gamepad or wait)";
     const std::string tool = it->get<std::string>();
     auto number = [&](const char* key, bool required, double lo, double hi) -> std::string {
         auto v = a.find(key);
@@ -28,13 +31,13 @@ std::string check_action(const Json& a, const KeyCheck& key_error)
                    " and " + std::to_string(static_cast<long long>(hi));
         return {};
     };
-    auto text = [&](const char* key, bool required, std::initializer_list<const char*> allowed) -> std::string {
+    auto text = [&](const char* key, bool required, const std::vector<const char*>& allowed) -> std::string {
         auto v = a.find(key);
         if (v == a.end() || v->is_null())
             return required ? std::string("needs a string '") + key + "'" : std::string();
         if (!v->is_string())
             return std::string("'") + key + "' must be a string";
-        if (allowed.size() == 0)
+        if (allowed.empty())
             return {};
         const std::string value = v->get<std::string>();
         std::string names;
@@ -74,7 +77,18 @@ std::string check_action(const Json& a, const KeyCheck& key_error)
     if (tool == "click")
         return first({text("button", false, {"left", "right", "middle"}), text("action", false, {"click", "down", "up"}),
                       method()});
-    return "has unknown tool '" + tool + "' (key, type, click, move, look, scroll or wait)";
+    if (tool == "gamepad")
+    {
+        if (a.contains("button") + a.contains("stick") + a.contains("trigger") != 1)
+            return "needs exactly one of 'button', 'stick' and 'trigger'";
+        if (a.contains("button"))
+            return first({text("button", true, {gamepad::kButtons.begin(), gamepad::kButtons.end()}),
+                          text("action", false, {"press", "down", "up"})});
+        if (a.contains("stick"))
+            return first({text("stick", true, {"left", "right"}), number("x", true, -1, 1), number("y", true, -1, 1)});
+        return first({text("trigger", true, {"left", "right"}), number("value", true, 0, 1)});
+    }
+    return "has unknown tool '" + tool + "' (key, type, click, move, look, scroll, gamepad or wait)";
 }
 
 
@@ -138,7 +152,8 @@ Json common_arg_docs()
 bool is_input_tool(const std::string& name)
 {
     static const std::set<std::string> names{"key",   "hold_key", "type",  "chat",     "click",    "move",
-                                             "look",  "scroll",   "batch", "ui_click", "ore_click", "click_text"};
+                                             "look",  "scroll",   "batch", "ui_click", "ore_click", "click_text",
+                                             "gamepad"};
     return names.count(name) != 0;
 }
 
@@ -159,8 +174,10 @@ Json document_schema(const std::string& tool, Json schema)
         if (doc == docs.end())
             continue;
         // Type and range apply only to untyped or number-typed arguments, so a string 'key' or
-        // 'id' keeps its type; a description is added where the tool has none.
-        const bool numeric = !prop.contains("type") || prop["type"] == "number" || prop["type"] == "integer";
+        // 'id' keeps its type, as does an argument with its own range; a description is added where
+        // the tool has none.
+        const bool numeric = !prop.contains("minimum") &&
+                             (!prop.contains("type") || prop["type"] == "number" || prop["type"] == "integer");
         for (auto& [field, value] : doc->items())
         {
             if (field == "type" || field == "minimum" || field == "maximum")

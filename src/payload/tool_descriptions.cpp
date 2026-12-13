@@ -5,11 +5,11 @@ std::unordered_map<std::string, std::string> tool_descriptions()
     return {
         {"ping", "Check that the MCP server inside Minecraft is alive; returns the pid and payload version"},
         {"health", "Which parts work on this game build and why the others do not: payload version, edition, "
-                   "game build, and for mouse feed, JSON UI (Conduit), live options, direct chat, Ore UI and "
+                   "game build, and for mouse feed, gamepad, JSON UI (Conduit), live options, direct chat, Ore UI and "
                    "packet capture whether each is ready, plus config errors and warnings and the input queue. "
                    "Call it first when a tool reports something unavailable. Also returns structuredContent."},
-        {"input_reset", "Drop every queued input task and release keys and mouse buttons that a 'down' action left "
-                        "pressed. Use it when movement keeps going, a key seems stuck, or the queue is full."},
+        {"input_reset", "Drop every queued input task and release keys, mouse buttons and gamepad buttons, sticks "
+                        "and triggers left held. Use it when movement keeps going, a key seems stuck, or the queue is full."},
         {"click_text", "Click the first visible element whose text or name matches 'text', looking in Ore UI "
                        "views first (text, as ore_click) and then in legacy JSON UI controls (name, as ui_click). "
                        "'index' picks among several matches. Needs feed_ready. Use it when you do not know which "
@@ -19,9 +19,10 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                      "(parameters)'. 'last' newest lines (default 30); 'after' a packet number to read only newer "
                      "ones; the last line gives the 'after' for the next call. Use it to read command results "
                      "without a screenshot. Needs packet capture."},
-        {"state", "Report window title, client size, focus state, and feed_ready. "
+        {"state", "Report window title, client size, focus state, feed_ready and gamepad_ready. "
                   "feed_ready must be true before mouse (feed) works; it turns true a moment after "
-                  "the game first runs MouseDevice::feed (the game decrypts it on first use)."},
+                  "the game first runs MouseDevice::feed (the game decrypts it on first use). gamepad_ready must "
+                  "be true before gamepad works; health says why it is not."},
         {"ui_reload", "Reload the legacy JSON UI definitions from the active resource packs, the same as "
                       "Ctrl+R in game (Conduit). Edit the pack's ui/*.json files first, then call this. "
                       "With 'diff' (default true) it lists visible controls that moved, resized, appeared "
@@ -193,6 +194,15 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                    "slot, list moves up) at the last 'move' position. Method 'feed' reaches menus and the "
                    "in-world hotbar without focus; 'post' is ignored by the game. Needs feed_ready. A "
                    "notch is occasionally lost; when the exact hotbar slot matters, use number keys."},
+        {"gamepad", "Gamepad input as controller 0, with no controller attached and without focus. Give exactly one "
+                    "of 'button' (with 'action'), 'stick' (with 'x' and 'y') or 'trigger' (with 'value'). 'view' and "
+                    "'menu' are the buttons also called back and start. In menus the dpad moves the selection, a "
+                    "confirms and b goes back; in a world the left stick moves, the right stick looks, a jumps, lb/rb "
+                    "change the hotbar slot and y opens the inventory (default bindings). Sticks, triggers and "
+                    "buttons sent with 'down' stay until released; input_reset releases them all. Stick values "
+                    "skip the game's deadzone, so small ones count. Gamepad input switches the game to its gamepad UI "
+                    "mode; a mouse 'move' switches it back. Use 'batch' to time or combine inputs. Needs "
+                    "gamepad_ready (see state); exact build 1.26.70.3 only."},
         {"wait", "Sleep for 'ms' milliseconds (0-10000; other values are an error)."},
         {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
                      "running game; prefer main_menu, open_play_screen, add_server and connect_server."},
@@ -208,7 +218,7 @@ std::unordered_map<std::string, std::string> tool_descriptions()
         {"batch", "Run several input actions as one queued task, back to back with no HTTP round-trip "
                   "between them, for precise timing (double-tap to fly, holding two keys at once). "
                   "'actions' is an array of objects, each a 'tool' name plus that tool's args: "
-                  "{\"tool\":\"key|type|click|move|look|scroll|wait\", ...}. Example (fly): [{\"tool\":"
+                  "{\"tool\":\"key|type|click|move|look|scroll|gamepad|wait\", ...}. Example (fly): [{\"tool\":"
                   "\"key\",\"key\":\"jump\",\"action\":\"down\"},{\"tool\":\"wait\",\"ms\":30},{\"tool\""
                   ":\"key\",\"key\":\"jump\",\"action\":\"up\"},{\"tool\":\"wait\",\"ms\":120},{\"tool\":"
                   "\"key\",\"key\":\"jump\",\"action\":\"down\"}]. Every action is checked before any runs "

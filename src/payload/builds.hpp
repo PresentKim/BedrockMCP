@@ -50,6 +50,22 @@ inline constexpr std::array kChat{
          0xbf0},
 };
 
+// The GameInput gamepad poll per Minecraft.Windows.exe build, and two instructions inside it: the
+// check of the flag that says the controllers exist, and the load of the controller array. Both
+// addresses are read from the instructions; docs/porting.md records the layouts behind them.
+struct Gamepad {
+    std::string_view version;
+    Code poll;
+    Code enabled_check;
+    Code controllers_load;
+};
+inline constexpr std::array kGamepad{
+    Gamepad{"1.26.70.3",
+            {0x8bed40, {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0xd8}},
+            {0x8bf05f, {0x80, 0x3d, 0xd2, 0xd0, 0x0e, 0x13, 0x01, 0x0f, 0x85, 0x51, 0x04, 0x00, 0x00, 0x4c, 0x8b, 0x0d}},
+            {0x8bf06c, {0x4c, 0x8b, 0x0d, 0xa5, 0xd0, 0x0e, 0x13, 0x48, 0xc1, 0xe1, 0x04, 0x4d, 0x8b, 0x0c, 0x09, 0x49}}},
+};
+
 // OptionRegistry layout per Minecraft.Windows.exe build; docs/porting.md records how it was found.
 struct Options {
     std::string_view version;
