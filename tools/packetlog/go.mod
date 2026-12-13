@@ -1,4 +1,4 @@
-module github.com/presentkim/bedrockmcp/tools/packetlog
+module github.com/mcbe-dev/bedrockmcp/tools/packetlog
 
 go 1.25.0
 
