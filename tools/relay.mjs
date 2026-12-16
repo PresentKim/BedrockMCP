@@ -1,3 +1,4 @@
+import { stableCapture, stableCaptureTool } from './stable-capture.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -6,6 +7,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+const captureEnabled = process.platform === 'win32' && process.env.BEDROCK_RELAY_STABLE_CAPTURE === '1';
+const captureWindow = stableCapture({ enabled: captureEnabled, helper: join(here, 'bedrock-wgc.exe') });
 const PORT = Number(process.env.BEDROCK_RELAY_PORT ?? 18081);
 // BEDROCK_MCP_INJECTOR, else the injector next to this script (a release folder), else the build output.
 const INJECTOR = resolve(
@@ -70,7 +73,8 @@ const INSTRUCTIONS = [
   AUTOLAUNCH
     ? 'The relay launches Minecraft by itself when a tool is called while it is not running, and injects the payload automatically.'
     : 'The relay does not launch Minecraft by itself; call game_status with launch true to start it. It injects the payload automatically.',
-  `Every tool takes an optional "edition": "release" for Minecraft, "preview" for Minecraft Preview (default "${DEFAULT_EDITION}"). Both can run at once.`,
+  `Forwarded game tools and game_status take an optional "edition": "release" for Minecraft, "preview" for Minecraft Preview (default "${DEFAULT_EDITION}"). Both can run at once.`,
+  ...(captureEnabled ? ['Stable window capture takes no arguments and uses only the existing foreground stable game window.'] : []),
 ].join(' ');
 
 const newState = () => ({
@@ -299,6 +303,7 @@ async function waitForReady(edition) {
 const textResult = (text, isError = false) => ({ content: [{ type: 'text', text }], isError });
 
 async function callTool(params) {
+  if (params?.name === stableCaptureTool.name) return captureWindow(params.arguments);
   const { edition = DEFAULT_EDITION, ...args } = params?.arguments ?? {};
   if (!EDITIONS[edition]) return textResult(`Unknown edition "${edition}". Use one of: ${Object.keys(EDITIONS).join(', ')}.`, true);
   if (params?.name === STATUS_TOOL.name) {
@@ -342,7 +347,7 @@ async function handle(message) {
     case 'ping':
       return reply({});
     case 'tools/list':
-      return reply({ tools: [STATUS_TOOL, ...cachedTools.map(withEdition)] });
+      return reply({ tools: [STATUS_TOOL, ...(captureEnabled ? [stableCaptureTool] : []), ...cachedTools.filter((tool) => tool.name !== stableCaptureTool.name).map(withEdition)] });
     case 'tools/call':
       return reply(await callTool(params));
     default:
@@ -410,7 +415,14 @@ const server = createServer(async (req, res) => {
     return;
   }
   const messages = Array.isArray(body) ? body : [body];
-  const replies = (await Promise.all(messages.map(handle))).filter(Boolean);
+  const replies = (await Promise.all(messages.map((message) => {
+    const captureCall = message?.method === 'tools/call' && message.params?.name === stableCaptureTool.name;
+    if (captureCall && captureEnabled && (req.socket.remoteAddress !== '127.0.0.1'
+        || req.headers.origin !== undefined || req.headers.host !== `127.0.0.1:${server.address().port}`)) {
+      return { jsonrpc: '2.0', id: message.id ?? null, result: textResult('Stable window capture requires a local MCP client.', true) };
+    }
+    return handle(message);
+  }))).filter(Boolean);
   const headers = { 'Content-Type': 'application/json' };
   if (messages.some((m) => m.method === 'initialize')) headers['Mcp-Session-Id'] = randomUUID();
   if (replies.length === 0) {

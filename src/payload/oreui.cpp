@@ -113,7 +113,7 @@ std::string check_cohtml(std::uint8_t* cohtml)
         vtable[kViewAdvance / 8] != cohtml + kCohtml.advance ||
         std::memcmp(cohtml + kCohtml.advance, kCohtml.advance_prologue.data(), kCohtml.advance_prologue.size()) != 0)
         return "unknown cohtml.WindowsDesktop.dll build; Ore UI access exists only for the one shipped with 1.26.65.1, "
-               "1.26.70.3 and Preview 1.26.70.26";
+               "1.26.70.3, 1.26.71.1 and Preview 1.26.70.26";
     g_view_vtable = reinterpret_cast<std::uintptr_t>(vtable);
     return {};
 }

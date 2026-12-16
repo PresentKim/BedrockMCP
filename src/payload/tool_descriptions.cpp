@@ -57,14 +57,14 @@ std::unordered_map<std::string, std::string> tool_descriptions()
         {"send_chat", "Send chat or run a command immediately, without opening the chat screen and without "
                       "focus: 'text' starting with '/' runs as a command (e.g. '/time set day'), anything else is "
                       "sent as a chat message. It calls the same functions the chat screen calls on Enter, from the "
-                      "game's own tick, so it needs a world or server to be open. Exact builds 1.26.65.1, 1.26.70.3 and Preview "
-                      "1.26.70.26; the keyboard-based 'chat' tool works on any build."},
+                      "game's own tick, so it needs a world or server to be open. Exact builds 1.26.65.1, 1.26.70.3, "
+                      "1.26.71.1 and Preview 1.26.70.26; the keyboard-based 'chat' tool works on any build."},
         {"options_set", "Set a game option by save name in the running game and save options.txt. 'value' is "
                         "a string in the units options_get (source live) shows, which can differ from options.txt "
                         "(gfx_viewdistance is chunks live, blocks in the file): bool 0/1, an integer or number "
                         "inside the shown range (out-of-range values are refused), or text. Returns the value "
                         "before and after. Keybinds and per-input-mode options are not settable. Exact builds "
-                        "1.26.65.1, 1.26.70.3 and Preview 1.26.70.26."},
+                        "1.26.65.1, 1.26.70.3, 1.26.71.1 and Preview 1.26.70.26."},
         {"packet_capture", "The payload's own packet capture (ported from spyglass, no overlay): 'status' (default) "
                            "reports whether the hooks are installed, the capture file, packet and drop counts, "
                            "whether client reflection is available, and hook errors; 'restart' starts a new "
@@ -203,7 +203,7 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                     "skip the game's deadzone, so small ones count. Gamepad input switches the game to its gamepad UI "
                     "mode; a mouse 'move' switches it back. While the game shows gamepad_disconnected_screen, the "
                     "first press only reconnects the controller and closes that screen. Use 'batch' to time or "
-                    "combine inputs. Needs gamepad_ready (see state); exact build 1.26.70.3 only."},
+                    "combine inputs. Needs gamepad_ready (see state); exact builds 1.26.70.3 and 1.26.71.1 only."},
         {"wait", "Sleep for 'ms' milliseconds (0-10000; other values are an error)."},
         {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
                      "running game; prefer main_menu, open_play_screen, add_server and connect_server."},

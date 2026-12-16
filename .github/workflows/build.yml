@@ -45,7 +45,8 @@ jobs:
           node --check tools/relay.mjs
           node --check tools/smoke.mjs
           node --check tools/gen_tools_doc.mjs
-          node --test tools/tests/relay.test.mjs
+          node --check tools/stable-capture.mjs
+          node --test tools/tests/relay.test.mjs tools/tests/stable-capture.test.mjs
           python -m unittest discover -s tools/tests -v
 
       # The runner's standalone LLVM (C:\Program Files\LLVM) lags the MSVC STL, which refuses
@@ -85,6 +86,11 @@ jobs:
       - name: Unit tests
         run: ctest --test-dir build/relwithdebinfo --output-on-failure
 
+      - name: Build the window capture helper
+        run: |
+          cmake -S tools/wgc -B build/wgc -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl
+          cmake --build build/wgc
+
       - name: Collect artifacts
         shell: pwsh
         run: |
@@ -94,6 +100,8 @@ jobs:
           Copy-Item build/relwithdebinfo/bedrock_mcp_injector.exe dist/
           Copy-Item tools/packetlog/packetlog.exe dist/
           Copy-Item tools/relay.mjs dist/
+          Copy-Item tools/stable-capture.mjs dist/
+          Copy-Item build/wgc/bedrock-wgc.exe dist/
           Copy-Item tools/find_feed_signature.py dist/
           Copy-Item config.example.json dist/
           Copy-Item -Recurse skills dist/skills
