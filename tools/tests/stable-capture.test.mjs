@@ -99,7 +99,7 @@ for (const enabled of [false, true]) {
       const result = await rpc('tools/call', params);
       assert.match(result.content[0].text, enabled ? /helper is unavailable/ : /disabled/);
       if (enabled) {
-        assert.match((await rpc('tools/call', params, { origin: 'https://example.invalid' })).content[0].text, /local MCP client/);
+        assert.match((await rpc('tools/call', params, { origin: 'http://localhost:3000' })).content[0].text, /local MCP client/);
         assert.match((await rpc('tools/call', { ...params, arguments: { path: 'x' } })).content[0].text, /no arguments/);
       }
     } finally {
