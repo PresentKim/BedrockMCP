@@ -82,6 +82,6 @@ Which system a given screen uses can change between game versions, so check inst
 - Wrong screen or stuck dialog: `main_menu`.
 - `gamepad_disconnected_screen`: press any `gamepad` button; that press reconnects the controller and closes the screen, so repeat it if you wanted its action too.
 - `feed is not ready`: wait a few seconds and retry; `state` shows `feed_ready`.
-- `ore_*` says no view or unknown cohtml build: Ore UI tools exist only for the cohtml build that game 1.26.65.1, 1.26.70.3 and Preview 1.26.70.26 ship; fall back to `screenshot` plus `move`/`click`.
+- `ore_*` says no view or unknown cohtml build: Ore UI tools exist only for the cohtml build that game 1.26.65.1, 1.26.70.3, 1.26.71.1 and Preview 1.26.70.26 ship; fall back to `screenshot` plus `move`/`click`.
 - `the game's UI thread did not run a frame`: the game is minimized or loading; wait, or ask the user to restore the window.
 - Build-specific tools (`send_chat`, `options_set`, `ore_*`, `main_menu`, server tools) say so in their error on another game build.

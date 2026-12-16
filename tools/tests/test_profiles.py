@@ -28,7 +28,7 @@ class ProfilesTest(unittest.TestCase):
     def test_reads_the_repository_tables(self):
         payload = profiles.payload_checks()
         versions = {c.version for c in payload}
-        self.assertTrue({"1.26.65.1", "1.26.70.3", "1.26.70.26"} <= versions)
+        self.assertTrue({"1.26.65.1", "1.26.70.3", "1.26.71.1", "1.26.70.26"} <= versions)
         self.assertTrue(all(len(c.expected) == 16 for c in payload))
         self.assertEqual([c.name for c in payload if c.version == "1.26.70.3" and c.name.startswith("gamepad.")],
                          ["gamepad.poll", "gamepad.enabled_check", "gamepad.controllers_load"])

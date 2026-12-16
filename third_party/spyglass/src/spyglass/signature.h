@@ -33,10 +33,10 @@ struct Signature {
     std::string_view create_packet;
 };
 
-// Release 1.26.40.5 to 1.26.70.3 open with a 0x20 frame and a short ja.
+// Release 1.26.40.5 to 1.26.71.1 open with a 0x20 frame and a short ja.
 // Preview 1.26.50.27 to 1.26.70.21 open with a 0x30 frame (near ja; 1.26.60.30 a short ja).
 inline constexpr std::array kSignatures{
-    Signature{"release 1.26.40 to 1.26.70",
+    Signature{"release 1.26.40 to 1.26.71",
               "56 48 83 EC 20 48 89 CE 81 FA ? 01 00 00 77 ? 89 D0 48 8D 0D ? ? ? ? 48 63 04 81 48 01 C8 FF E0 "
               "0F 57 C0 0F 11 06 48 89 F0 48 83 C4 20 5E"},
     Signature{"preview 1.26.50.27 to 1.26.70.21",

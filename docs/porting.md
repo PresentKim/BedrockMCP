@@ -4,7 +4,7 @@ Most of BedrockMCP works on any build, but a few parts depend on addresses or la
 
 Keep a copy of each build's executable outside `%LOCALAPPDATA%` (for example `C:\Users\<you>\re-inputs\mcbe-win-<version>\`), because the game's own folder is protected and REA refuses ReFS drives. Read the file version from the PE version resource; the profiles below select on it.
 
-Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1, 1.26.70.3 and Minecraft Preview 1.26.70.26. Release 1.26.70.3 was ported from the files alone and then checked in game (see "Release 1.26.70.3" below).
+Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1, 1.26.70.3, 1.26.71.1 and Minecraft Preview 1.26.70.26. Release 1.26.70.3 was ported from the files alone and then checked in game (see "Release 1.26.70.3" below). Release 1.26.71.1 is ported from the files alone and not yet checked in game (see "Release 1.26.71.1" below).
 
 | Part | Where it lives | What changes per build |
 | --- | --- | --- |
@@ -20,12 +20,32 @@ Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1, 1.26.70.3 
 
 ## Workflow for a new build
 
-1. Copy the new `Minecraft.Windows.exe` next to the old ones and carry every address of the last profile: `python tools/port_rvas.py OLD.exe NEW.exe --profile 1.26.70.3`. It reads the addresses from `builds.hpp` and the Conduit profile, so nothing is typed by hand.
+1. Copy the new `Minecraft.Windows.exe` next to the old ones and carry every address of the last profile: `python tools/port_rvas.py OLD.exe NEW.exe --profile 1.26.71.1`. It reads the addresses from `builds.hpp` and the Conduit profile, so nothing is typed by hand.
 2. Add the new entries to `src/payload/builds.hpp` (`kChat`, `kOptions`, `kGamepad`) and a Conduit profile under `third_party/conduit/src/minecraft/versions/`, confirming each carried value by a second path as described below.
 3. Check every address against the files, without the game: `python tools/verify_profiles.py C:\Users\<you>\re-inputs`. Each function address must hold the bytes the payload compares at run time, every other address must fall inside the file, and the built-in `MouseDevice::feed` patterns are searched in `.text`. `python -m unittest discover -s tools/tests` tests the parser itself.
 4. In game, `node tools/smoke.mjs` runs the read-only checks (ping, `health`, state, screenshot, `ui_screen`, `screen_stack`, `options_get`, packet capture, `chat_log`) through the relay and never launches the game; `health` names any part that is not ready and why.
 
 A build whose version has no entry but whose code is identical to a known one (a re-signed or re-packaged executable) is used automatically: direct chat, live options and the gamepad fall back to the first profile whose prologues all match, and `payload.log` names the profile used. Conduit still needs an exact profile.
+
+## Release 1.26.71.1
+
+The code is 1.26.70.3 at new addresses, apart from the embedded JavaScript engine and a small number of other functions. With RIP-relative operands and relative call and branch targets masked, 1,011 of the 1,053,512 `.pdata` functions of 1.26.70.3 have no identical counterpart in 1.26.71.1 (1,101 of 1,053,616 the other way). None of the functions below is among them: `port_rvas.py 1.26.70.3 1.26.71.1` matched each one strictly over its full length, so the struct offsets in their code are unchanged and the Conduit profile reuses `bedrock126703.layout`. Every address was confirmed by a second path on the file (no running game).
+
+- feed (0xf4a630): the built-in 1.26.70 pattern matches once, and the whole function matches 1.26.70.3.
+- Live options: `get` 0x2a8aca0 sits at slots `+0x08` and `+0xd8` of the registry vtables (0x103df550 base, 0x10463a30 derived). `isValidOption` (base `+0xd0`) reads `cmp edx, 0x344` and `[rcx+rax*8+0x20]`, `saveIfNeeded` (derived `+0xa8`) reads the path at `+0x1a70`, and `elevateSaveRequestMode` (derived `+0x120`) writes the field `0x1a94`.
+- Direct chat: `_sendChatMessage` 0x1685fa0 is the only caller of `sendChatMessage` 0x160eff0 and one of two callers of the command function 0x772d4e0; it reads the model at `controller+0xd48` and `controller+0xbf0`. `ScreenController::tick` 0x39fd2f0 sits in 74 vtable slots, as many as in 1.26.70.3.
+- Gamepad: the poll 0x8e3c80 has one vtable slot (0x10296040). The flag check at `+0x31f` (0x8e3f9f) reads 0x139d4138 and the array load at `+0x32c` (0x8e3fac) reads 0x139d4118; the references carried from 1.26.70.3 (8 of 8 and 25 of 28) give the same two addresses. The device callback (0x8e1870) and the static initializer (0xf5dbb0) also match over their full length, so the controller, queue and event layouts hold.
+- Conduit tables (`bedrock_1_26_71_1.hpp`): all 13 tables were carried through code references, then compared with 1.26.70.3 slot by slot up to their end (1,258 slots, every function the same). The profile's functions sit at the slots the hooks use: owner `+0x10`/`+0x60`/`+0x68`/`+0x3c8`, callable `+0x10`, service `+0x08`/`+0x28`, scene stack `+0x128`/`+0x160`, render context `+0x28`/`+0x38`/`+0x40`/`+0x80`/`+0xa8`/`+0x100` and font `+0x30`.
+- Short getters: `port_rvas.py` cannot carry clientOwnerGetter (0x281020), clientCacheGetter (0x2b4e0e0) and sceneNameGetter (0xef7fc0), because they have no unwind entry. They are read from the client table slots `+0x1c8` (`[rcx+0x1d0]`) and `+0x6c0` (`[rcx+0x240]`) and the scene stack slot `+0x128` (compares `[rcx+0x20]` with `[rcx+0x28]`).
+- Return addresses: the frameCaller byte pattern is unique and ends at 0x8dccb4. primaryScreenNameCaller 0x798c85b follows `call [rax+0x160]` in the function that calls client `+0x668`. viewRender (0x644c420) has one caller, the legacy scene render (slot `+0x98`), right after the render context constructor (0x6218080), which installs the table 0x10530f50.
+- Component masks: factory 0x139cfbb8 and binding 0x13aa7c10 are both read as `mov rcx,[rip+mask]; mov rax,[reg+0xb0]; test rax,rcx`.
+- Hover types: the factory (0x5e6a9c0, type call at `+0x71c`) and the destructor (0x5e639a0) each match once in the searched range, and the getter, its `type` key and the accessor pass the checks in `installHoverTypeHooks`.
+- cohtml: `cohtml.WindowsDesktop.dll` and `v8.dll` are byte for byte the 1.26.65.1 files, so `kCohtml` covers this build. The router, facet and leave-game names listed under "Ore UI views" are in the installed bundle, and `vanillaPreStartCommandGroup` is absent, as in 1.26.70.3.
+- Packet capture: `createPacket` (0x2b8a550, max id `0x170`) is the only match of the release pattern.
+- Packet decoding: the functions that use the protocol number 2259 in 1.26.70.3 use it here too, so gophertunnel v1.64.0 stays.
+- Client reflection fields are off on this build, because `reflection_enabled` requires the 1.26.70 line. No function that differs from 1.26.70.3 refers to an entt, cereal or packet string, which suggests the layouts still hold; turning reflection on needs the `packet_get` check in game described under "Client reflection fields".
+
+Not checked in game: `payload.log` and `conduit.log` after injection, `ui_screen` on `start_screen` and `hud_screen`, `capture_stable_window`, and `node tools/smoke.mjs`.
 
 ## Release 1.26.70.3
 
@@ -118,7 +138,7 @@ Preview 1.26.70.26: `_sendChatMessage` (0x17f64a0) matched by prefix, and its tw
 
 ## Gamepad
 
-The game reads gamepads in one GameInput poll that the game thread runs every frame, focused or not and with no controller attached. The poll turns each reading into events and appends them to ring buffers in static controller objects. The payload hooks the poll, lets it run, then appends its own events to every queue of controller 0 the same way, so the write happens on the thread that owns the queues. The addresses below are from release 1.26.70.3, the only build with an entry; `port_rvas.py` finds no match for the poll in 1.26.65.1 or Preview 1.26.70.26.
+The game reads gamepads in one GameInput poll that the game thread runs every frame, focused or not and with no controller attached. The poll turns each reading into events and appends them to ring buffers in static controller objects. The payload hooks the poll, lets it run, then appends its own events to every queue of controller 0 the same way, so the write happens on the thread that owns the queues. The addresses below are from release 1.26.70.3; 1.26.71.1 is the only other build with an entry, and `port_rvas.py` finds no match for the poll in 1.26.65.1 or Preview 1.26.70.26.
 
 How to find them again:
 

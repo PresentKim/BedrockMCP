@@ -33,8 +33,8 @@ int g_port = 18080;
 std::string g_auth_token;
 std::string g_input_mode = "feed";
 
-// MouseDevice::feed prologue signature from 1.26.70 (release 1.26.70.3 and Preview
-// 1.26.70.26), which reads one more stack argument than the builds before it.
+// MouseDevice::feed prologue signature from 1.26.70 (release 1.26.70.3 and 1.26.71.1,
+// Preview 1.26.70.26), which reads one more stack argument than the builds before it.
 const char* kFeedSig12670 =
     "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48 44 89 CF 44 89 C3 89 D5 "
     "48 89 CE 44 8B B4 24 C8 00 00 00 44 0F B7 A4 24 C0 00 00 00 44 0F B7 AC "
