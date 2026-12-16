@@ -8,10 +8,14 @@
 namespace feed {
 
 // Start locating MouseDevice::feed using the given byte patterns, tried in order
-// (retried in the background until the game decrypts it), and hook it to capture
-// the MouseDevice instance. The game lazily decrypts the function, so this
-// returns immediately.
+// (retried in the background until the game decrypts it), and hook it to drop the
+// user's mouse while the game has no focus. The calls below bypass the hook. The
+// game lazily decrypts the function, so this returns immediately.
 void init(const std::vector<std::string>& signatures);
+
+// Let the events through that the game makes from a mouse message about to be posted
+// at these client coordinates.
+void expect_posted(int x, int y);
 
 // True once the MouseDevice instance is known (captured from a real call or a
 // validated fallback), so injection can proceed.
