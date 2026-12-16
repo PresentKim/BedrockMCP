@@ -82,6 +82,7 @@ add_library(bedrock_mcp SHARED
     src/payload/game_window.cpp
     src/payload/input.cpp
     src/payload/feed.cpp
+    src/payload/cursor.cpp
     src/payload/gamepad.cpp
     src/payload/sigscan.cpp
     src/payload/capture.cpp

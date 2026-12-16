@@ -25,6 +25,7 @@
 
 #include "capture.hpp"
 #include "config.hpp"
+#include "cursor.hpp"
 #include "game_window.hpp"
 #include "gamepad.hpp"
 #include "input.hpp"
@@ -1210,6 +1211,7 @@ DWORD WINAPI start_server(LPVOID)
     config::load();
     std::thread(input_worker).detach();
     input::init_feed(config::feed_signatures());
+    cursor::init();
     gamepad::init();
     ui::init();
     if (config::packet_capture())
