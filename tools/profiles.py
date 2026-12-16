@@ -63,6 +63,10 @@ def payload_checks(text=None):
             pairs = re.findall(r"\{\s*(0x[0-9a-fA-F]+)\s*,\s*" + _BYTES + r"\s*\}", body)
             for name, (rva, data) in zip(names, pairs):
                 checks.append(Check(version, name, int(rva, 16), _bytes(data), "builds.hpp k" + struct_name))
+    for version, body in _entries(text, "Chat"):
+        model_vtable = re.search(r",\s*(0x[0-9a-fA-F]+)\s*,\s*0x[0-9a-fA-F]+\s*\},\s*(?://.*\s*)*$", body)
+        if model_vtable:
+            checks.append(Check(version, "chat.model_vtable", int(model_vtable.group(1), 16), b"", "builds.hpp kChat"))
     for version, body in _entries(text, "Options"):
         m = re.match(r"\s*(0x[0-9a-fA-F]+)\s*,\s*" + _BYTES, body)
         if m:

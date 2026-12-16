@@ -29,7 +29,9 @@ class ProfilesTest(unittest.TestCase):
         payload = profiles.payload_checks()
         versions = {c.version for c in payload}
         self.assertTrue({"1.26.65.1", "1.26.70.3", "1.26.71.1", "1.26.70.26"} <= versions)
-        self.assertTrue(all(len(c.expected) == 16 for c in payload))
+        self.assertTrue(all(len(c.expected) == 16 for c in payload if c.name != "chat.model_vtable"))
+        self.assertEqual({c.version: c.rva for c in payload if c.name == "chat.model_vtable"},
+                         {"1.26.70.3": 0x10311cf0, "1.26.71.1": 0x10339f20, "1.26.70.26": 0x12e8e490})
         self.assertEqual([c.name for c in payload if c.version == "1.26.70.3" and c.name.startswith("gamepad.")],
                          ["gamepad.poll", "gamepad.enabled_check", "gamepad.controllers_load"])
         conduit = [c for c in profiles.conduit_checks() if c.version == "1.26.70.3"]

@@ -4,7 +4,7 @@ Most of BedrockMCP works on any build, but a few parts depend on addresses or la
 
 Keep a copy of each build's executable outside `%LOCALAPPDATA%` (for example `C:\Users\<you>\re-inputs\mcbe-win-<version>\`), because the game's own folder is protected and REA refuses ReFS drives. Read the file version from the PE version resource; the profiles below select on it.
 
-Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1, 1.26.70.3, 1.26.71.1 and Minecraft Preview 1.26.70.26. Release 1.26.70.3 was ported from the files alone and then checked in game (see "Release 1.26.70.3" below). Release 1.26.71.1 is ported from the files alone and not yet checked in game (see "Release 1.26.71.1" below).
+Supported builds: release 1.26.60.5, 1.26.62.1, 1.26.63.1, 1.26.65.1, 1.26.70.3, 1.26.71.1 and Minecraft Preview 1.26.70.26. Release 1.26.70.3 was ported from the files alone and then checked in game (see "Release 1.26.70.3" below). Release 1.26.71.1 was ported the same way and checked in game (see "Release 1.26.71.1" below).
 
 | Part | Where it lives | What changes per build |
 | --- | --- | --- |
@@ -43,9 +43,11 @@ The code is 1.26.70.3 at new addresses, apart from the embedded JavaScript engin
 - cohtml: `cohtml.WindowsDesktop.dll` and `v8.dll` are byte for byte the 1.26.65.1 files, so `kCohtml` covers this build. The router, facet and leave-game names listed under "Ore UI views" are in the installed bundle, and `vanillaPreStartCommandGroup` is absent, as in 1.26.70.3.
 - Packet capture: `createPacket` (0x2b8a550, max id `0x170`) is the only match of the release pattern.
 - Packet decoding: the functions that use the protocol number 2259 in 1.26.70.3 use it here too, so gophertunnel v1.64.0 stays.
-- Client reflection fields are off on this build, because `reflection_enabled` requires the 1.26.70 line. No function that differs from 1.26.70.3 refers to an entt, cereal or packet string, which suggests the layouts still hold; turning reflection on needs the `packet_get` check in game described under "Client reflection fields".
+- Client reflection fields are off on this build, because `reflection_enabled` requires the 1.26.70 line. With the version check widened to 1.26.71, `packet_get` on a `CommandRequest` faults with 0xc0000005, so this line needs its own entt commit and headers as described under "Client reflection fields".
 
-Not checked in game: `payload.log` and `conduit.log` after injection, `ui_screen` on `start_screen` and `hud_screen`, `capture_stable_window`, and `node tools/smoke.mjs`.
+Checked in game on 1.26.71.1 (2026-12-16): `payload.log` selects the 1.26.71.1 profiles, `conduit.log` shows `automatic_backend_armed` and `native_hover_types_installed`, and `health` reports every part ready; `node tools/smoke.mjs` passes; `ui_screen`, `ui_tree` and `ui_at` work on `start_screen` and `hud_screen`; `capture_stable_window` returns the window while it is in the foreground; `send_chat`, `gamepad` (`lb`, `rb`), feed `look` and `click`, `options_get`, `options_set` and the `ui_overlay` panel work in a local world; `open_play_screen`, `server_list` and `main_menu` work; a local world is captured with no client decode failures. A plain chat message in a local world produces no `Text` packet, as in 1.26.70.3. Not checked: joining a remote server, and the hover inspector's drawing.
+
+The game stopped responding once while leaving a local world, after about 20 `send_chat` calls; 22 more exits, 17 of them after `send_chat`, did not repeat it. The UI thread waited at 0x112bacf (`Wait for previous frame`) for a mutex while the render thread waited at 0x487a10d (`GraphicsTasks - Render`) without a timeout. The cause is unknown.
 
 ## Release 1.26.70.3
 
@@ -124,7 +126,9 @@ The chat screen's Enter button (`button.send`) calls `ChatScreenController::_sen
 
 Both must run on the UI thread with a live screen model. The payload hooks the screen model tick (`0x4d5c2e0`, `rcx` is the `ClientInstanceScreenModel`; `HudScreenController::tick` calls it every tick) and sends one queued message after the original returns. To find these again: start from the `button.send` name hash (`0x9c96df27`) handler, or from `ChatScreenController` code that compares the text with `"/cls"` (the dev-console check at controller `+0xdb3`); the command function then leads to `MinecraftCommands` and the `CommandRequestPacket` constructor (`0x4198950`, packet id `0x4d`).
 
-Preview 1.26.70.26: `_sendChatMessage` (0x17f64a0) matched by prefix, and its two call sites give `sendChatMessage` (0x17768d0) and the command function (0x888d8b0). The screen controllers there no longer call a model tick at all, so the payload hooks the base `ScreenController::tick` (0x409cbc0, old 0x4b47f30, `rcx` is the controller) and takes the model from `controller+0xbf0`, the field the old controllers passed to the model tick and that `_sendChatMessage` still reads (`Build::tick_model`).
+Preview 1.26.70.26: `_sendChatMessage` (0x17f64a0) matched by prefix, and its two call sites give `sendChatMessage` (0x17768d0) and the command function (0x888d8b0). The screen controllers there no longer call a model tick at all, so the payload hooks the base `ScreenController::tick` (0x409cbc0, old 0x4b47f30, `rcx` is the controller) and takes the model from `controller+0xbf0`, the field the old controllers passed to the model tick and that `_sendChatMessage` still reads (`Chat::tick_model`).
+
+On the builds that hook `ScreenController::tick`, menu and toast controllers tick in a world too, and their model is a smaller class: `sendChatMessage` reads `model+0x198` and `+0x1a8`, past its end, and crashes. The payload therefore sends only from a model whose vtable is `Chat::model_vtable`, the `ClientInstanceScreenModel` that the HUD, pause and chat screens share (1.26.71.1 0x10339f20, 1.26.70.3 0x10311cf0, Preview 1.26.70.26 0x12e8e490). Its constructor (0x1605b60, 0x15e0bd0, 0x1767820) lies about 0x9000 to 0xf100 before `sendChatMessage`, installs that table and fills `+0x190` to `+0x1a8`. Both chat functions also call a client instance virtual (`Chat::local_player_slot`) and dereference the result, which is null until the player has spawned, so the payload calls it first and leaves the text queued while it returns null. The slot is in the first calls of `sendChatMessage`: the result is read at `+0x200`.
 
 ## MouseDevice::feed
 
