@@ -101,6 +101,7 @@ jobs:
           Copy-Item tools/packetlog/packetlog.exe dist/
           Copy-Item tools/relay.mjs dist/
           Copy-Item tools/stable-capture.mjs dist/
+          Copy-Item tools/stop-game.ps1, tools/trace-stuck-exit.ps1 dist/
           Copy-Item build/wgc/bedrock-wgc.exe dist/
           Copy-Item tools/find_feed_signature.py dist/
           Copy-Item config.example.json dist/

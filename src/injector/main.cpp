@@ -40,6 +40,18 @@ std::wstring package_family(DWORD pid)
     return ok ? family : L"";
 }
 
+// A terminated process stays in the process list while a driver holds one of its threads.
+bool has_exited(DWORD pid)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+        return false;
+    DWORD code = STILL_ACTIVE;
+    GetExitCodeProcess(process, &code);
+    CloseHandle(process);
+    return code != STILL_ACTIVE;
+}
+
 DWORD find_process(const wchar_t* name, const std::wstring& family_prefix)
 {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -49,7 +61,7 @@ DWORD find_process(const wchar_t* name, const std::wstring& family_prefix)
     DWORD pid = 0;
     for (BOOL ok = Process32FirstW(snap, &entry); ok; ok = Process32NextW(snap, &entry))
     {
-        if (_wcsicmp(entry.szExeFile, name) == 0 &&
+        if (_wcsicmp(entry.szExeFile, name) == 0 && !has_exited(entry.th32ProcessID) &&
             (family_prefix.empty() || package_family(entry.th32ProcessID).rfind(family_prefix, 0) == 0))
         {
             pid = entry.th32ProcessID;

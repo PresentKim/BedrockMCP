@@ -88,6 +88,16 @@ node tools\relay.mjs
 
 Point the client at `http://127.0.0.1:18081/mcp` instead of port 18080. The relay uses the injector next to it (a release folder), else `build\relwithdebinfo\`; set `BEDROCK_MCP_INJECTOR` to use another one. It forwards the payload's `auth_token` from the `config.json` next to that injector (or `BEDROCK_MCP_TOKEN`), and `BEDROCK_RELAY_TOKEN` makes the relay itself require `Authorization: Bearer <token>`. Logs and the cached tool list are in `%LOCALAPPDATA%\BedrockMCP\`.
 
+### Closing a client that does not exit
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\stop-game.ps1
+```
+
+`stop-game.ps1` asks the game to close, ends it by force after 20 seconds (`-GraceSeconds 0` ends it at once) and checks that the process is gone. `-ProcessId` picks one process and `-Edition preview` picks Minecraft Preview. Exit code 2 means the process is already terminated but the kernel has not released its last thread. No further kill has an effect then, and Windows does not start a new client until the process leaves the list; `-StuckSeconds 600` waits for that.
+
+To find the driver that holds the thread, leave `tools\trace-stuck-exit.ps1` running in an elevated PowerShell. It only watches, and when a client gets stuck it records a kernel CPU trace to `%LOCALAPPDATA%\BedrockMCP\stuck-exit\`.
+
 ### Agent skill
 
 `skills/bedrock-mcp/SKILL.md` tells an AI agent how to use these tools: which tools read and click legacy JSON UI and Ore UI screens, how to move between menus, worlds and servers, key names, and how to recover. For Claude Code, copy the `skills/bedrock-mcp` folder to `%USERPROFILE%\.claude\skills\` (all projects) or to a project's `.claude\skills\`.

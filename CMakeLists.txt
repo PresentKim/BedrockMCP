@@ -5,6 +5,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Static CRT so the payload does not depend on whatever runtime DLLs the game ships.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# The payload allocates from the game's heap (spyglass allocator.cpp), which the game may already
+# have released when the payload's static destructors would run at process exit.
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/clang:-fno-c++-static-destructors>)
 
 include(FetchContent)
 
