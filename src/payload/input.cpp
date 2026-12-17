@@ -148,6 +148,7 @@ class PostMessageMethod : public InputMethod {
         }
         WPARAM mk = down ? button_mk(b) : 0;
         LPARAM pos = MAKELPARAM(pos_.x, pos_.y);
+        feed::expect_posted(pos_.x, pos_.y);
         PostMessageW(hwnd, WM_MOUSEMOVE, mk, pos);
         PostMessageW(hwnd, msg, mk, pos);
     }
@@ -158,6 +159,7 @@ class PostMessageMethod : public InputMethod {
         if (!hwnd)
             return false;
         pos_ = POINT{x, y};
+        feed::expect_posted(x, y);
         PostMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(x, y));
         return true;
     }

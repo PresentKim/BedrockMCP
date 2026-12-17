@@ -39,3 +39,10 @@ HWND find_game_window()
     EnumWindows(enum_proc, reinterpret_cast<LPARAM>(&s));
     return s.best;
 }
+
+bool game_has_focus()
+{
+    DWORD process = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    return process == GetCurrentProcessId();
+}

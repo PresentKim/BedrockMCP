@@ -8,12 +8,16 @@
 #include <chrono>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <MinHook.h>
 
+#include "config.hpp"
+#include "game_window.hpp"
+#include "mouse_filter.hpp"
 #include "sigscan.hpp"
 
 namespace feed {
@@ -34,10 +38,25 @@ std::atomic<int> g_x{0};
 std::atomic<int> g_y{0};
 std::vector<std::string> g_signatures;
 
-void detour(void* self, int a, int b, int c, int d, int e, int f, int g, int h)
+std::mutex g_filter_mutex;
+MouseFilter g_filter;
+
+bool accepts(const MouseFilter::Event& event)
 {
-    g_self.store(self);
-    g_original(self, a, b, c, d, e, f, g, h);
+    std::lock_guard lock(g_filter_mutex);
+    return g_filter.accepts(event, game_has_focus(), MouseFilter::Clock::now());
+}
+
+// Callers set only the low 8 bits of buttonId and buttonData and the low 16 bits of the coordinates.
+void detour(void* self, int button, int data, int x, int y, int dx, int dy, int g, int h)
+{
+    void* unknown = nullptr;
+    g_self.compare_exchange_strong(unknown, self);
+    const MouseFilter::Event event{static_cast<std::uint8_t>(button), static_cast<std::uint8_t>(data),
+                                   static_cast<std::int16_t>(x),      static_cast<std::int16_t>(y),
+                                   static_cast<std::int16_t>(dx),     static_cast<std::int16_t>(dy)};
+    if (accepts(event))
+        g_original(self, button, data, x, y, dx, dy, g, h);
 }
 
 // The game passes a static MouseDevice to feed: callers load it with
@@ -103,6 +122,14 @@ uint8_t* find_patched_feed(const std::string& signature)
     return jumps ? start : nullptr;
 }
 
+bool install_filter(uint8_t* addr)
+{
+    const MH_STATUS init = MH_Initialize();
+    return (init == MH_OK || init == MH_ERROR_ALREADY_INITIALIZED) &&
+           MH_CreateHook(addr, reinterpret_cast<void*>(&detour), reinterpret_cast<void**>(&g_original)) == MH_OK &&
+           MH_EnableHook(addr) == MH_OK;
+}
+
 bool try_hook()
 {
     uint8_t* addr = nullptr;
@@ -119,20 +146,14 @@ bool try_hook()
     void* instance = find_static_instance(addr);
     void* expected = nullptr;
     if (instance)
-    {
         g_self.compare_exchange_strong(expected, instance);
+    if (!install_filter(addr))
+    {
+        if (!instance)
+            return false;
+        config::log("feed: failed to hook MouseDevice::feed; the game takes the real mouse without focus");
         g_original = reinterpret_cast<FeedFn>(addr);
-        g_hooked.store(true);
-        return true;
     }
-    MH_STATUS init = MH_Initialize();
-    if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED)
-        return false;
-    if (MH_CreateHook(addr, reinterpret_cast<void*>(&detour),
-                      reinterpret_cast<void**>(&g_original)) != MH_OK)
-        return false;
-    if (MH_EnableHook(addr) != MH_OK)
-        return false;
     g_hooked.store(true);
     return true;
 }
@@ -154,8 +175,7 @@ void init(const std::vector<std::string>& signatures)
         return;
     // The game lazily decrypts MouseDevice::feed when it first runs, so the
     // signature is absent at startup. Retry in the background until it appears,
-    // then resolve the static MouseDevice its callers pass in. feed is hooked only
-    // when that fails, so other tools that hook feed (spyglass) still find its prologue.
+    // then resolve the static MouseDevice its callers pass in.
     std::thread([] {
         for (int i = 0; i < 1200 && !g_hooked.load(); ++i)
         {
@@ -164,6 +184,12 @@ void init(const std::vector<std::string>& signatures)
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
     }).detach();
+}
+
+void expect_posted(int x, int y)
+{
+    std::lock_guard lock(g_filter_mutex);
+    g_filter.expect_posted(x, y, MouseFilter::Clock::now());
 }
 
 bool ready()

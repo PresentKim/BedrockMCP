@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "config.hpp"
+#include "game_window.hpp"
 
 namespace cursor {
 namespace {
@@ -21,13 +22,6 @@ ClipCursorFn g_clip_cursor = nullptr;
 std::mutex g_mutex;
 std::condition_variable g_cv;
 std::optional<RECT> g_held_clip;
-
-bool game_has_focus()
-{
-    DWORD process = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &process);
-    return process == GetCurrentProcessId();
-}
 
 BOOL WINAPI on_clip_cursor(const RECT* rect)
 {
